@@ -258,6 +258,96 @@ def generate_report(
         ).reset_index()
     monthly_stats["win_rate"] = (monthly_stats["wins"] / monthly_stats["trades"] * 100).round(1)
 
+    # Yearly Hit/Miss & Profit/Loss Breakdown + Monthly P&L Heatmap
+    df["year"] = df["dt"].dt.year
+    df["month_num"] = df["dt"].dt.month
+    years_sorted = sorted(df["year"].unique())
+
+    year_rows_html = []
+    for yr in years_sorted:
+        ydf = df[df["year"] == yr]
+        hits = int((ydf[kpi_col] > 0).sum())
+        misses = int((ydf[kpi_col] <= 0).sum())
+        total_yr = hits + misses
+        hit_pct = (hits / total_yr * 100.0) if total_yr > 0 else 50.0
+        miss_pct = 100.0 - hit_pct
+
+        gross_profit = float(ydf[ydf[kpi_col] > 0][kpi_col].sum())
+        gross_loss = float(abs(ydf[ydf[kpi_col] <= 0][kpi_col].sum()))
+        total_mag = gross_profit + gross_loss
+        prof_pct = (gross_profit / total_mag * 100.0) if total_mag > 0 else 50.0
+        loss_pct = 100.0 - prof_pct
+
+        year_rows_html.append(f"""
+        <div class="yr-row">
+            <div class="yr-label">{yr}</div>
+            <div class="yr-bar-group">
+                <div class="yr-bar-labels">
+                    <span>Hit {hits}</span>
+                    <span>Miss {misses}</span>
+                </div>
+                <div class="yr-bar-track">
+                    <div class="yr-bar-hit" style="width:{hit_pct:.1f}%"></div>
+                    <div class="yr-bar-miss" style="width:{miss_pct:.1f}%"></div>
+                </div>
+            </div>
+            <div class="yr-bar-group">
+                <div class="yr-bar-labels">
+                    <span class="profit">₹ {gross_profit:,.2f}</span>
+                    <span class="loss">- ₹ {gross_loss:,.2f}</span>
+                </div>
+                <div class="yr-bar-track">
+                    <div class="yr-bar-profit" style="width:{prof_pct:.1f}%"></div>
+                    <div class="yr-bar-loss" style="width:{loss_pct:.1f}%"></div>
+                </div>
+            </div>
+        </div>
+        """)
+
+    hm_grouped = df.groupby(["year", "month_num"]).agg(
+        pnl=(kpi_col, "sum"),
+        trades=(kpi_col, "count"),
+        wins=(kpi_col, lambda x: (x > 0).sum()),
+    ).to_dict("index")
+    max_abs_hm = max((abs(v["pnl"]) for v in hm_grouped.values()), default=1.0)
+    if max_abs_hm <= 0:
+        max_abs_hm = 1.0
+
+    month_abbrs = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    heatmap_rows_html = []
+    for yr in years_sorted:
+        cells_html = []
+        for m_idx in range(1, 13):
+            cell = hm_grouped.get((yr, m_idx))
+            m_name = month_abbrs[m_idx - 1]
+            if cell is None or cell["trades"] == 0:
+                cells_html.append(
+                    f'<div class="hm-cell hm-empty" title="{yr} {m_name}: No trades"></div>'
+                )
+            else:
+                cpnl = float(cell["pnl"])
+                ctrades = int(cell["trades"])
+                cwr = (int(cell["wins"]) / ctrades * 100.0) if ctrades else 0.0
+                intensity = min(1.0, abs(cpnl) / max_abs_hm)
+                alpha = 0.22 + 0.68 * (intensity ** 0.75)
+                if cpnl > 0:
+                    bg = f"rgba(16, 185, 129, {alpha:.2f})"
+                elif cpnl < 0:
+                    bg = f"rgba(244, 63, 94, {alpha:.2f})"
+                else:
+                    bg = "rgba(148, 163, 184, 0.14)"
+                cells_html.append(
+                    f'<div class="hm-cell" style="background:{bg};" '
+                    f'title="{yr} {m_name}: ₹{cpnl:+,.2f} ({ctrades} trades, {cwr:.1f}% win)"></div>'
+                )
+        heatmap_rows_html.append(f"""
+        <div class="hm-row">
+            <div class="hm-yr">{yr}</div>
+            <div class="hm-cells">{"".join(cells_html)}</div>
+        </div>
+        """)
+    heatmap_months_footer = "".join(f'<div class="hm-m-lbl">{m}</div>' for m in month_abbrs)
+
     monthly_rows_html = []
     for _, row in monthly_stats.iterrows():
         pnl = row["net_pnl"]
@@ -649,6 +739,77 @@ def generate_report(
         }}
         @media (max-width: 1024px) {{ .chart-row {{ grid-template-columns: 1fr; }} }}
 
+        /* Year Breakdown & Monthly Heatmap */
+        .year-heatmap-grid {{
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 16px;
+            margin-bottom: 24px;
+        }}
+        @media (max-width: 1024px) {{ .year-heatmap-grid {{ grid-template-columns: 1fr; }} }}
+        .yr-row {{
+            display: grid;
+            grid-template-columns: 46px 1fr 1fr;
+            gap: 16px;
+            align-items: center;
+            padding: 8px 0;
+        }}
+        .yr-row + .yr-row {{ border-top: 1px solid rgba(255, 255, 255, 0.04); }}
+        .yr-label {{ font-size: 13px; font-weight: 600; color: var(--text-muted); }}
+        .yr-bar-group {{ display: flex; flex-direction: column; gap: 5px; }}
+        .yr-bar-labels {{
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-main);
+        }}
+        .yr-bar-track {{
+            display: flex;
+            height: 7px;
+            border-radius: 9999px;
+            overflow: hidden;
+            background: rgba(148, 163, 184, 0.14);
+        }}
+        .yr-bar-hit {{ background: #2b8a9c; }}
+        .yr-bar-miss {{ background: #e5a93c; }}
+        .yr-bar-profit {{ background: #10b981; }}
+        .yr-bar-loss {{ background: #ef4444; }}
+
+        .hm-wrap {{ display: flex; flex-direction: column; gap: 4px; }}
+        .hm-row {{
+            display: grid;
+            grid-template-columns: 44px 1fr;
+            gap: 10px;
+            align-items: center;
+        }}
+        .hm-yr {{ font-size: 12px; font-weight: 600; color: var(--text-muted); text-align: right; }}
+        .hm-cells {{
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 4px;
+        }}
+        .hm-cell {{
+            height: 28px;
+            border-radius: 4px;
+            transition: transform 0.12s ease, outline 0.12s ease;
+            cursor: default;
+        }}
+        .hm-cell:hover {{ transform: scale(1.06); outline: 1px solid rgba(255, 255, 255, 0.45); z-index: 2; }}
+        .hm-empty {{ background: rgba(148, 163, 184, 0.08); }}
+        .hm-footer {{
+            display: grid;
+            grid-template-columns: 44px 1fr;
+            gap: 10px;
+            margin-top: 4px;
+        }}
+        .hm-months {{
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 4px;
+        }}
+        .hm-m-lbl {{ font-size: 11px; color: var(--text-muted); text-align: center; }}
+
         .panel {{
             background: var(--surface);
             border: 1px solid var(--border);
@@ -833,6 +994,27 @@ def generate_report(
     </div>
 
     {dynamic_section_html}
+
+    <!-- SECTION: Yearly Hit/Miss & Profit/Loss + Monthly P&L Heatmap -->
+    <div class="year-heatmap-grid">
+        <div class="panel">
+            <div class="panel-title">📆 Year</div>
+            {"".join(year_rows_html)}
+        </div>
+        <div class="panel">
+            <div class="panel-title">
+                <span>🟩 Profit Loss</span>
+                <span style="font-size:11.5px; color:var(--text-muted);">Hover tiles for monthly P&amp;L</span>
+            </div>
+            <div class="hm-wrap">
+                {"".join(heatmap_rows_html)}
+                <div class="hm-footer">
+                    <div></div>
+                    <div class="hm-months">{heatmap_months_footer}</div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- SECTION 2 & 3: Temporal Analytics & Signal Diagnostics -->
     <div class="section-header">🔍 Temporal & Diagnostic Breakdown</div>
