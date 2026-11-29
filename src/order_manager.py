@@ -75,6 +75,8 @@ class OrderManager:
         position_sizer: PositionSizer | None = None,
         use_broker_balance: bool = True,
         sizing_mode: str = "FIXED",
+        strike_selection_mode: str = "DELTA",
+        target_delta: float = 0.65,
     ) -> None:
         self._kite   = kite
         self._engine = signal_engine
@@ -88,6 +90,8 @@ class OrderManager:
         self._sizer = position_sizer or PositionSizer(units_per_lot=65)
         self._use_broker_balance = use_broker_balance
         self._sizing_mode = sizing_mode.strip().upper()
+        self._strike_selection_mode = strike_selection_mode.strip().upper()
+        self._target_delta = float(target_delta)
         self._strike_selector = StrikeSelector(kite=kite)
 
         # In-memory position tracking
@@ -149,13 +153,25 @@ class OrderManager:
             return True, -1.0
 
     def handle_ce_entry(self, spot: float, candle_time: datetime, indicators: dict) -> None:
-        """Buy a CE (call) option based on 1% target premium of current spot price."""
-        symbol, ltp = self._strike_selector.select_by_premium(spot, "CE")
+        """Buy a CE (call) option based on configured strike selection mode (DELTA or PREMIUM)."""
+        symbol, ltp = self._strike_selector.select(
+            spot,
+            "CE",
+            mode=self._strike_selection_mode,
+            target_delta=self._target_delta,
+            now_dt=candle_time,
+        )
         self._buy(symbol, "CE", spot, candle_time, indicators, estimated_ltp=ltp)
 
     def handle_pe_entry(self, spot: float, candle_time: datetime, indicators: dict) -> None:
-        """Buy a PE (put) option based on 1% target premium of current spot price."""
-        symbol, ltp = self._strike_selector.select_by_premium(spot, "PE")
+        """Buy a PE (put) option based on configured strike selection mode (DELTA or PREMIUM)."""
+        symbol, ltp = self._strike_selector.select(
+            spot,
+            "PE",
+            mode=self._strike_selection_mode,
+            target_delta=self._target_delta,
+            now_dt=candle_time,
+        )
         self._buy(symbol, "PE", spot, candle_time, indicators, estimated_ltp=ltp)
 
     def handle_exit(

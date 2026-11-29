@@ -57,6 +57,13 @@ def _load_yaml_settings(yaml_path: str | None = None) -> dict:
     if "max_trades_per_day" in trade:
         parsed["max_trades_per_day"] = int(trade["max_trades_per_day"])
 
+    # Strike selection
+    ss = doc.get("strike_selection", {})
+    if "mode" in ss:
+        parsed["strike_selection_mode"] = str(ss["mode"]).strip().upper()
+    if "target_delta" in ss:
+        parsed["target_delta"] = float(ss["target_delta"])
+
     # Strategy & Database
     strat = doc.get("strategy", {})
     if "name" in strat:
@@ -164,6 +171,10 @@ class Settings(BaseSettings):
     lot_size: int
     max_trades_per_day: int
 
+    # Strike selection
+    strike_selection_mode: str = "DELTA"
+    target_delta: float = 0.65
+
     # Indicators
     st_atr_period: int
     st_factor: float
@@ -222,6 +233,14 @@ class Settings(BaseSettings):
             val = getattr(self, field_name)
             if not pattern.match(val):
                 raise ValueError(f"{field_name} must be in HH:MM format, got '{val}'")
+        if self.strike_selection_mode not in ("DELTA", "PREMIUM"):
+            raise ValueError(
+                f"strike_selection_mode must be 'DELTA' or 'PREMIUM', got '{self.strike_selection_mode}'"
+            )
+        if not (0.05 <= self.target_delta <= 0.95):
+            raise ValueError(
+                f"target_delta must be between 0.05 and 0.95, got {self.target_delta}"
+            )
         return self
 
     @property

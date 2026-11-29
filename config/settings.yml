@@ -7,6 +7,11 @@ trade:
   lot_size: 65 # NIFTY current lot size (units per contract)
   max_trades_per_day: 1 # Only 1 trade per day — CE OR PE, never both
 
+# Strike Selection
+strike_selection:
+  mode: "DELTA" # DELTA (target option |Delta|) or PREMIUM (1% of underlying spot)
+  target_delta: 0.65 # Target |Delta| (0.65 recommended for fixed lot; 0.60 for compounding)
+
 # Strategy & Database
 strategy:
   name: "NIFTY_OPTIONS_BUY_V9"

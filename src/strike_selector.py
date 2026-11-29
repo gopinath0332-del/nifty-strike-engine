@@ -4,13 +4,17 @@ src/strike_selector.py
 Selects the correct NIFTY weekly option contract symbol.
 
 Selection Modes:
-  1. Premium-Based Strike (Live Mode with KiteConnect):
+  1. Delta-Based Strike (Default Live Mode with KiteConnect):
+     - Scans option chain candidate strikes around ATM via Kite LTP batch API.
+     - Computes Black-Scholes IV & Delta for each strike from live LTP.
+     - Picks the strike whose |Delta| is closest to target_delta (default 0.65).
+  2. Premium-Based Strike (Legacy Live Mode with KiteConnect):
      - Calculates target premium = 1% of NIFTY spot price (e.g. 24,650 spot -> ~246.50 target premium).
      - Identifies target weekly expiry (current week; rolls to next week if today is expiry day).
      - Scans option chain candidate strikes around ATM via Kite LTP batch API.
      - Picks the strike whose live market price (LTP) is closest to target premium.
-  2. Fallback / Offline Mode:
-     - Strike = ATM +/- 1% of spot, rounded to nearest 50.
+  3. Fallback / Offline Mode:
+     - Analytical Black-Scholes delta strike (or ATM +/- 1% of spot), rounded to nearest 50.
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ from __future__ import annotations
 import datetime
 import logging
 from typing import TYPE_CHECKING, Any
+
+from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price, calculate_greeks
 
 if TYPE_CHECKING:
     from kiteconnect import KiteConnect
@@ -154,6 +160,39 @@ class StrikeSelector:
         self._last_selected_expiry = earliest
         return earliest
 
+    def _fetch_candidate_ltps(
+        self,
+        spot: float,
+        option_type: str,
+        strike_range: float = 1500.0,
+        current_date: datetime.date | None = None,
+        roll_if_today: bool = True,
+    ) -> tuple[datetime.date | None, dict[str, dict[str, Any]], dict[str, Any]]:
+        """Fetch target expiry, candidate instrument map, and live Kite LTPs."""
+        instruments = self.get_instruments()
+        target_expiry = self.get_target_expiry(current_date=current_date, roll_if_today=roll_if_today)
+
+        if not instruments or not target_expiry or not self._kite:
+            return target_expiry, {}, {}
+
+        candidates = [
+            inst for inst in instruments
+            if inst.get("expiry") == target_expiry
+            and inst.get("instrument_type") == option_type
+            and abs(float(inst.get("strike", 0.0)) - spot) <= strike_range
+        ]
+        if not candidates:
+            return target_expiry, {}, {}
+
+        sym_map = {f"NFO:{c['tradingsymbol']}": c for c in candidates}
+        try:
+            ltp_data = self._kite.ltp(list(sym_map.keys()))
+        except Exception as exc:
+            logger.warning("Failed to fetch LTP for strike selection: %s", exc)
+            return target_expiry, {}, {}
+
+        return target_expiry, sym_map, ltp_data
+
     def select_by_premium(
         self,
         spot: float,
@@ -174,32 +213,10 @@ class StrikeSelector:
             raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
 
         target_premium = round(spot * 0.01, 2)
-        instruments = self.get_instruments()
-        target_expiry = self.get_target_expiry(current_date=current_date, roll_if_today=roll_if_today)
-
-        if not instruments or not target_expiry or not self._kite:
-            fallback_sym = select_strike_fallback(spot, option_type)
-            return fallback_sym, target_premium
-
-        # Filter candidate options for expiry and type
-        candidates = [
-            inst for inst in instruments
-            if inst.get("expiry") == target_expiry and inst.get("instrument_type") == option_type
-        ]
-
-        # Limit to candidates near ATM (+/- 1200 points) to minimize query payload
-        candidates = [c for c in candidates if abs(float(c.get("strike", 0.0)) - spot) <= 1200]
-
-        if not candidates:
-            fallback_sym = select_strike_fallback(spot, option_type)
-            return fallback_sym, target_premium
-
-        # Query live LTP for candidate strikes
-        sym_map = {f"NFO:{c['tradingsymbol']}": c for c in candidates}
-        try:
-            ltp_data = self._kite.ltp(list(sym_map.keys()))
-        except Exception as exc:
-            logger.warning("Failed to fetch LTP for strike selection: %s", exc)
+        _, sym_map, ltp_data = self._fetch_candidate_ltps(
+            spot, option_type, strike_range=1200.0, current_date=current_date, roll_if_today=roll_if_today
+        )
+        if not ltp_data:
             fallback_sym = select_strike_fallback(spot, option_type)
             return fallback_sym, target_premium
 
@@ -209,15 +226,18 @@ class StrikeSelector:
         best_strike = 0.0
 
         for key, data in ltp_data.items():
+            inst = sym_map.get(key)
+            if inst is None:
+                continue
             ltp = float(data.get("last_price", 0.0))
             if ltp <= 0:
                 continue
             diff = abs(ltp - target_premium)
             if diff < best_diff:
                 best_diff = diff
-                best_symbol = sym_map[key]["tradingsymbol"]
+                best_symbol = inst["tradingsymbol"]
                 best_ltp = ltp
-                best_strike = float(sym_map[key]["strike"])
+                best_strike = float(inst["strike"])
 
         if best_symbol:
             logger.info(
@@ -229,6 +249,137 @@ class StrikeSelector:
 
         fallback_sym = select_strike_fallback(spot, option_type)
         return fallback_sym, target_premium
+
+    def select_by_delta(
+        self,
+        spot: float,
+        option_type: str,
+        target_delta: float = 0.65,
+        current_date: datetime.date | None = None,
+        now_dt: datetime.datetime | None = None,
+        roll_if_today: bool = True,
+    ) -> tuple[str, float]:
+        """
+        Scans candidate option contracts, computes Black-Scholes Delta from live LTP,
+        and picks the contract whose |Delta| is closest to ``target_delta``.
+
+        Returns
+        -------
+        tuple[str, float]
+            (tradingsymbol, ltp)
+        """
+        option_type = option_type.upper()
+        if option_type not in ("CE", "PE"):
+            raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
+
+        target_expiry, sym_map, ltp_data = self._fetch_candidate_ltps(
+            spot, option_type, strike_range=1500.0, current_date=current_date, roll_if_today=roll_if_today
+        )
+        if not ltp_data or not target_expiry:
+            return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)
+
+        eval_dt = now_dt or datetime.datetime.now(tz=IST)
+        if eval_dt.tzinfo is None:
+            eval_dt = eval_dt.replace(tzinfo=IST)
+
+        best_symbol = None
+        best_diff = float("inf")
+        best_ltp = 0.0
+        best_strike = 0.0
+        best_delta = 0.0
+        best_iv = 0.0
+
+        for key, data in ltp_data.items():
+            inst = sym_map.get(key)
+            if inst is None:
+                continue
+            ltp = float(data.get("last_price", 0.0))
+            if ltp <= 0:
+                continue
+            strike = float(inst["strike"])
+            symbol = inst["tradingsymbol"]
+            greeks = calculate_greeks(
+                symbol=symbol,
+                spot=spot,
+                strike=strike,
+                option_type=option_type,
+                premium=ltp,
+                candle_time=eval_dt,
+                expiry_date=target_expiry,
+            )
+            diff = abs(abs(greeks.delta) - target_delta)
+            if diff < best_diff:
+                best_diff = diff
+                best_symbol = symbol
+                best_ltp = ltp
+                best_strike = strike
+                best_delta = greeks.delta
+                best_iv = greeks.iv
+
+        if best_symbol:
+            logger.info(
+                "Delta-based strike selected: spot=%.1f  target_delta=%.2f  "
+                "symbol=%s  strike=%.0f  LTP=%.2f  delta=%+.3f  IV=%.1f%%",
+                spot, target_delta, best_symbol, best_strike, best_ltp, best_delta, best_iv,
+            )
+            return best_symbol, best_ltp
+
+        return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)
+
+    def select(
+        self,
+        spot: float,
+        option_type: str,
+        mode: str = "DELTA",
+        target_delta: float = 0.65,
+        current_date: datetime.date | None = None,
+        now_dt: datetime.datetime | None = None,
+        roll_if_today: bool = True,
+    ) -> tuple[str, float]:
+        """Dispatch strike selection according to configured mode ('DELTA' or 'PREMIUM')."""
+        if mode.strip().upper() == "PREMIUM":
+            return self.select_by_premium(
+                spot, option_type, current_date=current_date, roll_if_today=roll_if_today
+            )
+        return self.select_by_delta(
+            spot,
+            option_type,
+            target_delta=target_delta,
+            current_date=current_date,
+            now_dt=now_dt,
+            roll_if_today=roll_if_today,
+        )
+
+
+def select_strike_by_delta_fallback(
+    spot: float,
+    option_type: str,
+    target_delta: float = 0.65,
+    iv: float = 0.14,
+) -> tuple[str, float]:
+    """Offline analytical Black-Scholes delta fallback strike selector."""
+    option_type = option_type.upper()
+    if option_type not in ("CE", "PE"):
+        raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
+
+    is_call = option_type == "CE"
+    atm = nearest_strike(spot)
+    T = 4.0 / 365.25  # ~4 days baseline weekly DTE
+    best_strike = atm
+    best_diff = float("inf")
+    best_prem = round(spot * 0.01, 2)
+
+    for offset in range(-1500, 1550, 50):
+        k = atm + offset
+        d = abs(bs_delta(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, is_call))
+        diff = abs(d - target_delta)
+        if diff < best_diff:
+            best_diff = diff
+            best_strike = k
+            best_prem = round(max(0.05, bs_price(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, is_call)), 2)
+
+    expiry = get_expiry(roll_if_today=True)
+    return f"NIFTY{expiry}{best_strike}{option_type}", best_prem
 
 
 def select_strike_fallback(spot: float, option_type: str) -> str:

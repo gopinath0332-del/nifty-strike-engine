@@ -154,6 +154,8 @@ class SessionManager:
             position_sizer=self._sizer,
             use_broker_balance=settings.sizing_use_broker_balance,
             sizing_mode=settings.sizing_mode,
+            strike_selection_mode=settings.strike_selection_mode,
+            target_delta=settings.target_delta,
         )
 
         # Log initial position sizing & broker balance status

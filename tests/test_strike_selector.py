@@ -174,3 +174,64 @@ def test_select_by_premium_rolls_on_expiry_day() -> None:
     assert ltp == 263.25
     assert selector.last_rolled is True
     assert selector.last_selected_expiry == next_expiry
+
+
+# ----------------------------------------------------------------------
+# StrikeSelector live delta-based selection tests
+# ----------------------------------------------------------------------
+
+def test_select_by_delta_ce_and_pe_with_mock_kite() -> None:
+    from src.greeks import DEFAULT_RISK_FREE_RATE, bs_price
+
+    mock_kite = MagicMock()
+    target_expiry = datetime.date(2026, 11, 12)
+    eval_dt = datetime.datetime(2026, 11, 9, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+    spot = 25000.0
+    T = ((datetime.datetime(2026, 11, 12, 15, 30, tzinfo=eval_dt.tzinfo) - eval_dt).total_seconds()) / (365.25 * 86400.0)
+    iv = 0.14
+
+    ce_strikes = [24800, 24900, 25000, 25100]
+    pe_strikes = [24900, 25000, 25100, 25200]
+
+    instruments = [
+        {"name": "NIFTY", "instrument_type": "CE", "expiry": target_expiry, "strike": float(k), "tradingsymbol": f"NIFTY26N12{k}CE"}
+        for k in ce_strikes
+    ] + [
+        {"name": "NIFTY", "instrument_type": "PE", "expiry": target_expiry, "strike": float(k), "tradingsymbol": f"NIFTY26N12{k}PE"}
+        for k in pe_strikes
+    ]
+    mock_kite.instruments.return_value = instruments
+
+    ltp_map = {}
+    for k in ce_strikes:
+        ltp_map[f"NFO:NIFTY26N12{k}CE"] = {"last_price": round(bs_price(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, True), 2)}
+    for k in pe_strikes:
+        ltp_map[f"NFO:NIFTY26N12{k}PE"] = {"last_price": round(bs_price(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, False), 2)}
+    mock_kite.ltp.return_value = ltp_map
+
+    selector = StrikeSelector(kite=mock_kite)
+
+    # At spot=25000, 3.23 DTE, 14% IV: 24900CE has delta ~0.64 (closest to 0.65)
+    ce_sym, ce_ltp = selector.select_by_delta(
+        spot, "CE", target_delta=0.65, current_date=eval_dt.date(), now_dt=eval_dt
+    )
+    assert ce_sym == "NIFTY26N1224900CE"
+    assert ce_ltp > 0
+
+    # For PE, 25100PE has |delta| ~0.63 (closest to 0.65)
+    pe_sym, pe_ltp = selector.select(
+        spot, "PE", mode="DELTA", target_delta=0.65, current_date=eval_dt.date(), now_dt=eval_dt
+    )
+    assert pe_sym == "NIFTY26N1225100PE"
+    assert pe_ltp > 0
+
+
+def test_select_by_delta_offline_fallback() -> None:
+    selector = StrikeSelector(kite=None)
+    sym_ce, prem_ce = selector.select_by_delta(25000.0, "CE", target_delta=0.65)
+    assert sym_ce.startswith("NIFTY") and sym_ce.endswith("CE")
+    assert prem_ce > 0
+
+    sym_pe, prem_pe = selector.select_by_delta(25000.0, "PE", target_delta=0.65)
+    assert sym_pe.startswith("NIFTY") and sym_pe.endswith("PE")
+    assert prem_pe > 0
