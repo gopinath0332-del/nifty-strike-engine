@@ -18,7 +18,7 @@ Built with **Python**, **Zerodha Kite Connect**, and designed to run headlessly 
 | **Lot Size** | Fixed **65 units** (1 contract) |
 | **Strike Selection** | ATM ± 1% of NIFTY spot price, rounded to nearest 50 |
 | **Trailing Stop-Loss** | Supertrend flip (bear flip exits CE, bull flip exits PE) |
-| **Hard EOD Exit** | **15:00 IST sharp** (all open positions force-closed) |
+| **Hard EOD Exit** | **15:20 IST** (15:25 candle close; all open positions force-closed) |
 | **Entry Cutoff** | **14:45 IST** (no new entries after this time) |
 | **Alerts** | Rich Discord webhook embeds for every event |
 
@@ -216,5 +216,5 @@ Now you don't have to touch anything while playing badminton—the bot logs in a
 | `LIVE_ORDER_PLACEMENT=false` | Default mode. All indicators, signals, and Discord alerts run in real-time, but **zero orders are sent to the exchange**. |
 | `MAX_TRADES_PER_DAY=1` | Hard stop after **1 filled trade** (CE or PE). No re-entry allowed that day, even if conditions match again. |
 | `ENTRY_CUTOFF_TIME=14:45` | No new trades entered after 14:45 IST to avoid late-day chop. |
-| `EOD_EXIT_TIME=15:00` | Mandatory hard exit — all open positions force-closed at 15:00 IST sharp. |
+| `EOD_EXIT_TIME=15:20` | Mandatory hard exit — all open positions force-closed at 15:20 IST (15:25 candle close). |
 | Expiry Auto-Roll | If today is Thursday (weekly expiry), automatically trades **next week's contract** to avoid last-hour expiry zeroing risk. |

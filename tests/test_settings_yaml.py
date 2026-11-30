@@ -14,6 +14,7 @@ def test_yaml_settings_parsing() -> None:
     data = _load_yaml_settings("config/settings.yml")
     assert data["lot_size"] == 65
     assert data["max_trades_per_day"] == 1
+    assert data["product"] == "NRML"
     assert data["strike_selection_mode"] == "DELTA"
     assert data["target_delta"] == 0.65
     assert data["strategy_name"] == "NIFTY_OPTIONS_BUY_V9"
@@ -26,7 +27,7 @@ def test_yaml_settings_parsing() -> None:
     assert data["bb_mult"] == 2.0
     assert data["candle_interval_minutes"] == 5
     assert data["entry_cutoff_time"] == "14:45"
-    assert data["eod_exit_time"] == "15:00"
+    assert data["eod_exit_time"] == "15:20"
     assert data["skip_first_candle"] is True
     assert data["warmup_candles"] == 250
 
@@ -43,7 +44,7 @@ def test_settings_load_with_mock_env(monkeypatch) -> None:
     assert s.lot_size == 65
     assert s.st_atr_period == 10
     assert s.entry_cutoff_hhmm == (14, 45)
-    assert s.eod_exit_hhmm == (15, 0)
+    assert s.eod_exit_hhmm == (15, 20)
 
 
 def test_settings_custom_holidays_parsing(tmp_path, monkeypatch) -> None:

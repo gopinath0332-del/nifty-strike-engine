@@ -56,6 +56,8 @@ def _load_yaml_settings(yaml_path: str | None = None) -> dict:
         parsed["lot_size"] = int(trade["lot_size"])
     if "max_trades_per_day" in trade:
         parsed["max_trades_per_day"] = int(trade["max_trades_per_day"])
+    if "product" in trade:
+        parsed["product"] = str(trade["product"]).strip().upper()
 
     # Strike selection
     ss = doc.get("strike_selection", {})
@@ -170,6 +172,7 @@ class Settings(BaseSettings):
     # Trade settings
     lot_size: int
     max_trades_per_day: int
+    product: str = "NRML"
 
     # Strike selection
     strike_selection_mode: str = "DELTA"
@@ -233,6 +236,10 @@ class Settings(BaseSettings):
             val = getattr(self, field_name)
             if not pattern.match(val):
                 raise ValueError(f"{field_name} must be in HH:MM format, got '{val}'")
+        if self.product not in ("MIS", "NRML"):
+            raise ValueError(
+                f"product must be 'MIS' or 'NRML', got '{self.product}'"
+            )
         if self.strike_selection_mode not in ("DELTA", "PREMIUM"):
             raise ValueError(
                 f"strike_selection_mode must be 'DELTA' or 'PREMIUM', got '{self.strike_selection_mode}'"

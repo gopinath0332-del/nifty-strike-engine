@@ -30,12 +30,12 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
 | Category | Parameter | Production Value |
 |---|---|---|
 | **Strategy** | `strategy.name` | `NIFTY_OPTIONS_BUY_V9` |
-| **Trade** | `trade.lot_size` / `max_trades_per_day` | `65` / `1` |
+| **Trade** | `trade.lot_size` / `max_trades_per_day` / `product` | `65` / `1` / `"NRML"` |
 | **Strike** | `strike_selection.mode` / `target_delta` | `DELTA` / `0.65` |
 | **Supertrend** | `atr_period` / `factor` / `buffer_points` | `10` / `3.0` / `0.0` |
 | **RSI** | `length` / `ce_threshold` / `pe_threshold` | `14` / `70` / `30` |
 | **Bollinger Bands** | `length` / `multiplier` | `20` / `2.0` |
-| **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:00"` |
+| **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:20"` |
 | **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `true` / `250` |
 | **Sizing** | `sizing.mode` | `FIXED` |
 

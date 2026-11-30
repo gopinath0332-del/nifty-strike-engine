@@ -77,6 +77,7 @@ class OrderManager:
         sizing_mode: str = "FIXED",
         strike_selection_mode: str = "DELTA",
         target_delta: float = 0.65,
+        product: str = KiteConnect.PRODUCT_MIS,
     ) -> None:
         self._kite   = kite
         self._engine = signal_engine
@@ -92,6 +93,7 @@ class OrderManager:
         self._sizing_mode = sizing_mode.strip().upper()
         self._strike_selection_mode = strike_selection_mode.strip().upper()
         self._target_delta = float(target_delta)
+        self._default_product = (product or KiteConnect.PRODUCT_MIS).strip().upper()
         self._strike_selector = StrikeSelector(kite=kite)
 
         # In-memory position tracking
@@ -100,7 +102,7 @@ class OrderManager:
         self._entry_time: datetime | None = None
         self._current_trade_id: str | None = None
         self._entry_order_id: str | None = None
-        self._open_product: str = KiteConnect.PRODUCT_MIS
+        self._open_product: str = self._default_product
 
     # ------------------------------------------------------------------
     # Public API
@@ -130,7 +132,7 @@ class OrderManager:
         self._open_symbol = symbol
         self._entry_price = entry_price
         self._current_trade_id = trade_id
-        self._open_product = (product or KiteConnect.PRODUCT_MIS).upper()
+        self._open_product = (product or self._default_product).upper()
         if qty is not None:
             self._qty = qty
         logger.info(
@@ -198,7 +200,7 @@ class OrderManager:
 
         opt_exit_price: float | None = None
         exit_order_id: str | None = None
-        exit_product = self._open_product or KiteConnect.PRODUCT_MIS
+        exit_product = self._open_product or self._default_product
 
         if self._live:
             try:
@@ -338,7 +340,7 @@ class OrderManager:
         self._entry_time  = None
         self._current_trade_id = None
         self._entry_order_id = None
-        self._open_product = KiteConnect.PRODUCT_MIS
+        self._open_product = self._default_product
 
     def _fetch_trade_charges(
         self,
@@ -362,7 +364,7 @@ class OrderManager:
                         "tradingsymbol": symbol,
                         "transaction_type": KiteConnect.TRANSACTION_TYPE_BUY,
                         "variety": KiteConnect.VARIETY_REGULAR,
-                        "product": self._open_product or KiteConnect.PRODUCT_MIS,
+                        "product": self._open_product or self._default_product,
                         "order_type": KiteConnect.ORDER_TYPE_MARKET,
                         "quantity": self._qty,
                         "average_price": entry_price,
@@ -685,7 +687,7 @@ class OrderManager:
                     tradingsymbol=symbol,
                     transaction_type=KiteConnect.TRANSACTION_TYPE_BUY,
                     quantity=self._qty,
-                    product=KiteConnect.PRODUCT_MIS,
+                    product=self._default_product,
                     order_type=KiteConnect.ORDER_TYPE_MARKET,
                     validity=KiteConnect.VALIDITY_DAY,
                     market_protection=-1,
@@ -708,7 +710,7 @@ class OrderManager:
         self._open_symbol = symbol
         self._entry_price = fill_price
         self._entry_time  = candle_time
-        self._open_product = KiteConnect.PRODUCT_MIS
+        self._open_product = self._default_product
         self._engine.on_entry_filled(option_type)
 
         # Send Discord alert
@@ -766,7 +768,7 @@ class OrderManager:
                     entry_time=candle_time,
                     qty=self._qty,
                     spot_price=spot,
-                    product=KiteConnect.PRODUCT_MIS,
+                    product=self._default_product,
                 )
             except Exception as exc:
                 logger.warning("Failed to record entry in state manager: %s", exc)

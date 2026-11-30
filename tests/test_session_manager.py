@@ -263,7 +263,7 @@ def test_session_watchdog_eod_exit_triggers(monkeypatch):
     sm._order_mgr._entry_price = 250.0
     sm._spot = 25300.0
 
-    fake_now = datetime(2026, 11, 19, 15, 0, 5, tzinfo=IST)
+    fake_now = datetime(2026, 11, 19, 15, 20, 5, tzinfo=IST)
     class MockDatetime(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -280,7 +280,7 @@ def test_session_watchdog_eod_exit_triggers(monkeypatch):
 
     sm._order_mgr.handle_exit.assert_called_once()
     call_kwargs = sm._order_mgr.handle_exit.call_args[1]
-    assert "EOD 15:00 Watchdog Exit" in call_kwargs["reason"]
+    assert "EOD 15:20 Watchdog Exit" in call_kwargs["reason"]
     assert call_kwargs["candle_time"] == fake_now
 
 
@@ -335,7 +335,7 @@ def test_startup_reconciliation_past_eod_auto_closes(monkeypatch):
         return {"status": "recovered_simulation_position"}
     mock_state.reconcile.side_effect = mock_rec
 
-    fake_now = datetime(2026, 11, 19, 15, 5, 0, tzinfo=IST)
+    fake_now = datetime(2026, 11, 19, 15, 25, 0, tzinfo=IST)
     class MockDatetime(datetime):
         @classmethod
         def now(cls, tz=None):

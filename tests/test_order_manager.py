@@ -406,6 +406,52 @@ def test_handle_exit_uses_adopted_nrml_product_and_retries_fill_price():
     assert order_mgr.open_product == "MIS"  # Reset to default after exit
 
 
+def test_configured_nrml_product_used_for_entry_state_and_reset():
+    mock_kite = MagicMock()
+    mock_kite.margins.return_value = {"available": {"live_balance": 100000.0}}
+    mock_kite.positions.return_value = {"net": []}
+    mock_kite.place_order.side_effect = ["BUY_NRML_1", "EXIT_NRML_1"]
+    mock_kite.orders.side_effect = [
+        [{"order_id": "BUY_NRML_1", "status": "COMPLETE", "average_price": 150.0}],
+        [{"order_id": "EXIT_NRML_1", "status": "COMPLETE", "average_price": 180.0}],
+    ]
+    mock_kite.ltp.return_value = {"NFO:NIFTY26NOV25000CE": {"last_price": 150.0}}
+
+    mock_state = MagicMock()
+    engine = SignalEngine()
+    order_mgr = OrderManager(
+        kite=mock_kite,
+        signal_engine=engine,
+        notifier=MagicMock(),
+        lot_size=65,
+        live_order_placement=True,
+        state_manager=mock_state,
+        product="NRML",
+    )
+    order_mgr._strike_selector = MagicMock()
+    order_mgr._strike_selector.select.return_value = ("NIFTY26NOV25000CE", 150.0)
+    order_mgr._strike_selector.get_instrument.return_value = None
+
+    order_mgr.handle_ce_entry(
+        spot=25000.0,
+        candle_time=datetime(2026, 11, 25, 10, 0, tzinfo=IST),
+        indicators={"rsi": 75.0, "upper_bb": 24980.0, "r1": 24950.0},
+    )
+
+    assert mock_kite.place_order.call_args_list[0].kwargs["product"] == "NRML"
+    assert mock_state.record_entry.call_args.kwargs["product"] == "NRML"
+    assert order_mgr.open_product == "NRML"
+
+    order_mgr.handle_exit(
+        reason="EOD 15:20 Exit",
+        candle_time=datetime(2026, 11, 25, 15, 25, tzinfo=IST),
+        spot=25050.0,
+    )
+
+    assert mock_kite.place_order.call_args_list[1].kwargs["product"] == "NRML"
+    assert order_mgr.open_product == "NRML"
+
+
 def test_calculate_options_charges_matches_zerodha_contract_note():
     from src.position_sizer import PositionSizer
 
