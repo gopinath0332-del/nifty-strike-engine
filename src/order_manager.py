@@ -99,6 +99,7 @@ class OrderManager:
         self._entry_price: float | None = None
         self._entry_time: datetime | None = None
         self._current_trade_id: str | None = None
+        self._entry_order_id: str | None = None
         self._open_product: str = KiteConnect.PRODUCT_MIS
 
     # ------------------------------------------------------------------
@@ -196,9 +197,10 @@ class OrderManager:
             exit_price = 0.0
 
         opt_exit_price: float | None = None
+        exit_order_id: str | None = None
+        exit_product = self._open_product or KiteConnect.PRODUCT_MIS
 
         if self._live:
-            exit_product = self._open_product or KiteConnect.PRODUCT_MIS
             try:
                 positions_data = self._kite.positions()
                 net_positions = positions_data.get("net", []) if isinstance(positions_data, dict) else []
@@ -229,6 +231,7 @@ class OrderManager:
                     validity=KiteConnect.VALIDITY_DAY,
                     market_protection=-1,
                 )
+                exit_order_id = str(order_id)
                 logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
                 fill = self._fetch_fill_price(order_id)
                 if fill is not None:
@@ -267,10 +270,19 @@ class OrderManager:
             f"{spot:.2f}" if spot else "N/A",
         )
 
-        # Compute PnL
+        # Compute Gross PnL, Fee Structure (from Kite API with local fallback), and Net PnL
+        gross_pnl = None
         pnl = None
+        charges = None
         if self._entry_price is not None:
-            pnl = round((opt_exit_price - self._entry_price) * self._qty, 2)
+            gross_pnl = round((opt_exit_price - self._entry_price) * self._qty, 2)
+            charges = self._fetch_trade_charges(
+                symbol=symbol,
+                exit_price=opt_exit_price,
+                exit_product=exit_product,
+                exit_order_id=exit_order_id,
+            )
+            pnl = round(gross_pnl - charges["total"], 2)
 
         # Notify Discord
         self._notify.exit_signal(
@@ -280,6 +292,7 @@ class OrderManager:
             exit_price=opt_exit_price,
             candle_time=now_ts,
             qty=self._qty,
+            charges=charges,
         )
 
         # Update Firestore
@@ -290,6 +303,8 @@ class OrderManager:
                 exit_price=opt_exit_price,
                 exit_reason=reason,
                 pnl=pnl,
+                gross_pnl=gross_pnl,
+                charges=charges,
             )
 
         # Update persistent state
@@ -322,7 +337,102 @@ class OrderManager:
         self._entry_price = None
         self._entry_time  = None
         self._current_trade_id = None
+        self._entry_order_id = None
         self._open_product = KiteConnect.PRODUCT_MIS
+
+    def _fetch_trade_charges(
+        self,
+        symbol: str,
+        exit_price: float,
+        exit_product: str,
+        exit_order_id: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Fetch exact order-wise charges from Zerodha's virtual contract note API
+        (`get_virtual_contract_note`), falling back to local NSE rate calculation
+        in simulation mode or if the API call fails.
+        """
+        entry_price = self._entry_price or 0.0
+        if self._kite and hasattr(self._kite, "get_virtual_contract_note"):
+            try:
+                params = [
+                    {
+                        "order_id": self._entry_order_id or "1",
+                        "exchange": KiteConnect.EXCHANGE_NFO,
+                        "tradingsymbol": symbol,
+                        "transaction_type": KiteConnect.TRANSACTION_TYPE_BUY,
+                        "variety": KiteConnect.VARIETY_REGULAR,
+                        "product": self._open_product or KiteConnect.PRODUCT_MIS,
+                        "order_type": KiteConnect.ORDER_TYPE_MARKET,
+                        "quantity": self._qty,
+                        "average_price": entry_price,
+                    },
+                    {
+                        "order_id": exit_order_id or "2",
+                        "exchange": KiteConnect.EXCHANGE_NFO,
+                        "tradingsymbol": symbol,
+                        "transaction_type": KiteConnect.TRANSACTION_TYPE_SELL,
+                        "variety": KiteConnect.VARIETY_REGULAR,
+                        "product": exit_product,
+                        "order_type": KiteConnect.ORDER_TYPE_MARKET,
+                        "quantity": self._qty,
+                        "average_price": exit_price,
+                    },
+                ]
+                resp = self._kite.get_virtual_contract_note(params)
+                if (
+                    isinstance(resp, list)
+                    and len(resp) >= 1
+                    and isinstance(resp[0], dict)
+                    and isinstance(resp[0].get("charges"), dict)
+                ):
+                    brokerage = 0.0
+                    stt = 0.0
+                    exchange = 0.0
+                    sebi = 0.0
+                    stamp = 0.0
+                    gst = 0.0
+                    total = 0.0
+                    buy_charges = 0.0
+                    sell_charges = 0.0
+
+                    for idx, leg in enumerate(resp):
+                        chg = leg.get("charges") or {}
+                        leg_total = float(chg.get("total", 0.0))
+                        brokerage += float(chg.get("brokerage", 0.0))
+                        stt += float(chg.get("transaction_tax", 0.0))
+                        exchange += float(chg.get("exchange_turnover_charge", 0.0))
+                        sebi += float(chg.get("sebi_turnover_charge", 0.0))
+                        stamp += float(chg.get("stamp_duty", 0.0))
+                        gst_raw = chg.get("gst", 0.0)
+                        gst += float(gst_raw.get("total", 0.0)) if isinstance(gst_raw, dict) else float(gst_raw)
+                        total += leg_total
+                        if idx == 0:
+                            buy_charges = leg_total
+                        elif idx == 1:
+                            sell_charges = leg_total
+
+                    return {
+                        "brokerage": round(brokerage, 2),
+                        "stt": round(stt, 2),
+                        "exchange": round(exchange, 2),
+                        "sebi": round(sebi, 2),
+                        "stamp": round(stamp, 2),
+                        "gst": round(gst, 2),
+                        "total": round(total, 2),
+                        "buy_charges": round(buy_charges, 2),
+                        "sell_charges": round(sell_charges, 2),
+                        "source": "kite_contract_note",
+                    }
+            except Exception as exc:
+                logger.warning("Failed to fetch virtual contract note from Kite; falling back to local estimate: %s", exc)
+
+        charges = PositionSizer.calculate_options_charges(
+            buy_value=entry_price * self._qty,
+            sell_value=exit_price * self._qty,
+        )
+        charges["source"] = "estimated"
+        return charges
 
     def _record_and_evaluate_sizing(
         self,
@@ -580,6 +690,7 @@ class OrderManager:
                     validity=KiteConnect.VALIDITY_DAY,
                     market_protection=-1,
                 )
+                self._entry_order_id = str(order_id)
                 logger.info("LIVE buy order placed: order_id=%s", order_id)
                 # Fetch average fill price (best-effort, fall back to estimated LTP)
                 fill_price = self._fetch_fill_price(order_id)

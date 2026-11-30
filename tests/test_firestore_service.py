@@ -50,17 +50,38 @@ def test_firestore_record_entry_and_exit_with_mock() -> None:
     assert saved_data["status"] == "OPEN"
     assert saved_data["strike"] == 24000
 
-    # Test exit
+    # Test exit with fee structure
+    charges = {
+        "brokerage": 40.0,
+        "stt": 25.45,
+        "exchange": 10.53,
+        "sebi": 0.03,
+        "stamp": 0.0,
+        "gst": 9.10,
+        "total": 85.11,
+    }
     res_exit = fs.record_exit(
         trade_id="TRADE_001",
         exit_time=now,
         exit_price=180.0,
         exit_reason="ST Flip Exit",
-        pnl=1950.0,
+        pnl=1864.89,
+        gross_pnl=1950.0,
+        charges=charges,
     )
     assert res_exit is True
     mock_db.collection().document().update.assert_called_once()
     update_data = mock_db.collection().document().update.call_args[0][0]
     assert update_data["status"] == "CLOSED"
-    assert update_data["pnl"] == 1950.0
+    assert update_data["pnl"] == 1864.89
+    assert update_data["gross_pnl"] == 1950.0
+    assert update_data["charges"] == {
+        "brokerage": 40.0,
+        "stt": 25.45,
+        "exchange_turnover_fee": 10.53,
+        "sebi_turnover_fee": 0.03,
+        "stamp_duty": 0.0,
+        "gst": 9.10,
+        "total": 85.11,
+    }
 

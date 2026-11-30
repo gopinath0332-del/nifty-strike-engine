@@ -180,19 +180,28 @@ class DiscordNotifier:
         exit_price: float,
         candle_time: datetime,
         qty: int = 65,
+        charges: dict[str, float] | None = None,
     ) -> None:
         pnl = None
         pnl_str = "N/A"
+        pnl_display = "N/A"
         roi_str = "N/A"
         pts_str = "N/A"
         color = _COLOR["eod_exit"] if "EOD" in reason else _COLOR["st_exit"]
 
         if entry_price is not None and entry_price > 0:
             pts = exit_price - entry_price
-            pnl = round(pts * qty, 2)
+            gross_pnl = round(pts * qty, 2)
+            total_charges = round(charges.get("total", 0.0), 2) if charges else 0.0
+            pnl = round(gross_pnl - total_charges, 2)
             pts_str = f"{pts:+.2f} pts"
             roi = (pnl / (entry_price * qty)) * 100
             pnl_str = f"₹{pnl:+,.2f}"
+            pnl_display = (
+                f"**{pnl_str}** (Gross: ₹{gross_pnl:+,.2f})"
+                if charges
+                else f"**{pnl_str}**"
+            )
             roi_str = f"{roi:+.1f}%"
             color = _COLOR["profit"] if pnl >= 0 else _COLOR["loss"]
 
@@ -206,7 +215,7 @@ class DiscordNotifier:
         fields = [
             ("Contract", symbol, True),
             ("Exit Reason", reason, True),
-            ("Net Trade P&L", f"**{pnl_str}**", True),
+            ("Net Trade P&L", pnl_display, True),
             ("Entry Premium", f"₹{entry_price:,.2f}" if entry_price else "N/A", True),
             ("Exit Premium", f"₹{exit_price:,.2f}", True),
             ("Points Captured", pts_str, True),
@@ -214,6 +223,18 @@ class DiscordNotifier:
             ("Quantity", f"{qty} units", True),
             ("Exit Time", _fmt_time(candle_time), True),
         ]
+
+        if charges:
+            total_chg = round(charges.get("total", 0.0), 2)
+            fee_lines = (
+                f"• **Brokerage:** ₹{charges.get('brokerage', 0.0):,.2f}\n"
+                f"• **STT:** ₹{charges.get('stt', 0.0):,.2f}\n"
+                f"• **Exchange Txn Fee:** ₹{charges.get('exchange', 0.0):,.2f}\n"
+                f"• **SEBI Turnover Fee:** ₹{charges.get('sebi', 0.0):,.2f}\n"
+                f"• **Stamp Duty:** ₹{charges.get('stamp', 0.0):,.2f}\n"
+                f"• **GST (18%):** ₹{charges.get('gst', 0.0):,.2f}"
+            )
+            fields.append((f"Fee Structure (Total: ₹{total_chg:,.2f})", fee_lines, False))
 
         self._send(
             color=color,

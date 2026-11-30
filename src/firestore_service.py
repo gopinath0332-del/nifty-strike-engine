@@ -154,9 +154,11 @@ class FirestoreService:
         exit_price: float,
         exit_reason: str,
         pnl: float | None = None,
+        gross_pnl: float | None = None,
+        charges: dict[str, float] | None = None,
     ) -> bool:
         """
-        Update an open trade record with exit details and P&L.
+        Update an open trade record with exit details, P&L, and fee structure.
         """
         if not self.is_connected or self._db is None:
             logger.debug("Firestore not connected. Skipping record_exit.")
@@ -174,6 +176,27 @@ class FirestoreService:
                 "pnl": pnl,
                 "updated_at": now_iso,
             }
+
+            if gross_pnl is not None:
+                update_data["gross_pnl"] = gross_pnl
+
+            if charges is not None:
+                charges_doc: dict[str, Any] = {
+                    "brokerage": round(charges.get("brokerage", 0.0), 2),
+                    "stt": round(charges.get("stt", 0.0), 2),
+                    "exchange_turnover_fee": round(charges.get("exchange", 0.0), 2),
+                    "sebi_turnover_fee": round(charges.get("sebi", 0.0), 2),
+                    "stamp_duty": round(charges.get("stamp", 0.0), 2),
+                    "gst": round(charges.get("gst", 0.0), 2),
+                    "total": round(charges.get("total", 0.0), 2),
+                }
+                if "buy_charges" in charges:
+                    charges_doc["buy_charges"] = round(charges["buy_charges"], 2)
+                if "sell_charges" in charges:
+                    charges_doc["sell_charges"] = round(charges["sell_charges"], 2)
+                if "source" in charges:
+                    charges_doc["source"] = charges["source"]
+                update_data["charges"] = charges_doc
 
             doc_ref = self._db.collection(self.collection_name).document(trade_id)
             doc_ref.update(update_data)

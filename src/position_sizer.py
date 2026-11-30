@@ -599,8 +599,8 @@ class PositionSizer:
         buy_value: float,
         sell_value: float,
         brokerage_per_order: float = 20.0,
-        stt_rate: float = 0.001,
-        exchange_rate: float = 0.0003503,
+        stt_rate: float = 0.0015,
+        exchange_rate: float = 0.0003553,
         sebi_rate: float = 0.000001,
         stamp_rate: float = 0.00003,
         gst_rate: float = 0.18,
@@ -609,20 +609,20 @@ class PositionSizer:
         Computes NSE equity options buying round-trip statutory & brokerage charges.
         Defaults match Zerodha/NSE rates:
           - Brokerage: ₹20/order (₹40 round-trip)
-          - STT: 0.1% on sell value
-          - Exchange txn: 0.03503% on turnover
+          - STT: 0.15% on sell value
+          - Exchange txn + IPFT: 0.03553% on turnover
           - SEBI: 0.0001% (₹10/crore) on turnover
-          - Stamp duty: 0.003% on buy value
+          - Stamp duty: 0.003% on buy value (rounded to nearest rupee)
           - GST: 18% on (Brokerage + Exchange + SEBI)
         """
         turnover = max(0.0, buy_value) + max(0.0, sell_value)
-        brokerage = 2.0 * brokerage_per_order
-        stt = max(0.0, sell_value) * stt_rate
-        exchange = turnover * exchange_rate
-        sebi = turnover * sebi_rate
-        stamp = max(0.0, buy_value) * stamp_rate
-        gst = (brokerage + exchange + sebi) * gst_rate
-        total = brokerage + stt + exchange + sebi + stamp + gst
+        brokerage = round(2.0 * brokerage_per_order, 2)
+        stt = round(max(0.0, sell_value) * stt_rate, 2)
+        exchange = round(turnover * exchange_rate, 2)
+        sebi = round(turnover * sebi_rate, 2)
+        stamp = float(round(max(0.0, buy_value) * stamp_rate))
+        gst = round((brokerage + exchange + sebi) * gst_rate, 2)
+        total = round(brokerage + stt + exchange + sebi + stamp + gst, 2)
         return {
             "brokerage": brokerage,
             "stt": stt,

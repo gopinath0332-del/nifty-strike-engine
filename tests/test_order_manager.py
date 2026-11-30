@@ -406,5 +406,156 @@ def test_handle_exit_uses_adopted_nrml_product_and_retries_fill_price():
     assert order_mgr.open_product == "MIS"  # Reset to default after exit
 
 
+def test_calculate_options_charges_matches_zerodha_contract_note():
+    from src.position_sizer import PositionSizer
+
+    charges = PositionSizer.calculate_options_charges(
+        buy_value=195.0 * 65,
+        sell_value=261.0 * 65,
+    )
+    assert charges == {
+        "brokerage": 40.0,
+        "stt": 25.45,
+        "exchange": 10.53,
+        "sebi": 0.03,
+        "stamp": 0.0,
+        "gst": 9.10,
+        "total": 85.11,
+    }
+
+
+def test_discord_exit_signal_includes_full_fee_structure():
+    from src.discord_notifier import DiscordNotifier
+    from src.position_sizer import PositionSizer
+
+    notifier = DiscordNotifier(webhook_url="https://discord.example/webhook")
+    notifier._send = MagicMock()
+
+    charges = PositionSizer.calculate_options_charges(195.0 * 65, 261.0 * 65)
+    notifier.exit_signal(
+        symbol="NIFTY26D0125750CE",
+        reason="EOD 15:00 Watchdog Exit",
+        entry_price=195.0,
+        exit_price=261.0,
+        candle_time=datetime(2026, 11, 30, 15, 0, tzinfo=IST),
+        qty=65,
+        charges=charges,
+    )
+
+    notifier._send.assert_called_once()
+    send_kwargs = notifier._send.call_args.kwargs
+    assert "4,204.89" in send_kwargs["title"]
+    fields = {name: val for name, val, _ in send_kwargs["fields"]}
+    assert "4,204.89" in fields["Net Trade P&L"]
+    assert "4,290.00" in fields["Net Trade P&L"]
+    fee_field_name = "Fee Structure (Total: ₹85.11)"
+    assert fee_field_name in fields
+    for item in ("**Brokerage:** ₹40.00", "**STT:** ₹25.45", "**Exchange Txn Fee:** ₹10.53", "**SEBI Turnover Fee:** ₹0.03", "**Stamp Duty:** ₹0.00", "**GST (18%):** ₹9.10"):
+        assert item in fields[fee_field_name]
+
+
+def test_order_manager_exit_passes_charges_to_discord_and_firestore():
+    mock_kite = MagicMock()
+    mock_kite.ltp.return_value = {"NFO:NIFTY26D0125750CE": {"last_price": 261.0}}
+    mock_notifier = MagicMock()
+    mock_firestore = MagicMock()
+    engine = SignalEngine()
+    engine.on_entry_filled("CE")
+
+    order_mgr = OrderManager(
+        kite=mock_kite,
+        signal_engine=engine,
+        notifier=mock_notifier,
+        lot_size=65,
+        live_order_placement=False,
+        firestore_service=mock_firestore,
+    )
+    order_mgr.restore_state(
+        symbol="NIFTY26D0125750CE",
+        entry_price=195.0,
+        trade_id="TRADE_20261130_093000_CE",
+        qty=65,
+    )
+
+    order_mgr.handle_exit(
+        reason="EOD 15:00 Watchdog Exit",
+        candle_time=datetime(2026, 11, 30, 15, 0, tzinfo=IST),
+    )
+
+    notify_kwargs = mock_notifier.exit_signal.call_args.kwargs
+    assert notify_kwargs["charges"]["total"] == 85.11
+
+    fs_kwargs = mock_firestore.record_exit.call_args.kwargs
+    assert fs_kwargs["gross_pnl"] == 4290.0
+    assert fs_kwargs["pnl"] == 4204.89
+    assert fs_kwargs["charges"]["total"] == 85.11
+
+
+def test_order_manager_fetches_charges_from_kite_virtual_contract_note():
+    mock_kite = MagicMock()
+    mock_kite.ltp.return_value = {"NFO:NIFTY26D0125750CE": {"last_price": 261.0}}
+    mock_kite.get_virtual_contract_note.return_value = [
+        {
+            "tradingsymbol": "NIFTY26D0125750CE",
+            "charges": {
+                "brokerage": 20.0,
+                "transaction_tax": 0.0,
+                "exchange_turnover_charge": 4.50,
+                "sebi_turnover_charge": 0.01,
+                "stamp_duty": 0.0,
+                "gst": {"cgst": 2.205, "sgst": 2.205, "igst": 0.0, "total": 4.41},
+                "total": 28.93,
+            },
+        },
+        {
+            "tradingsymbol": "NIFTY26D0125750CE",
+            "charges": {
+                "brokerage": 20.0,
+                "transaction_tax": 25.45,
+                "exchange_turnover_charge": 6.03,
+                "sebi_turnover_charge": 0.02,
+                "stamp_duty": 0.0,
+                "gst": {"cgst": 2.345, "sgst": 2.345, "igst": 0.0, "total": 4.69},
+                "total": 56.18,
+            },
+        },
+    ]
+
+    mock_notifier = MagicMock()
+    mock_firestore = MagicMock()
+    engine = SignalEngine()
+    engine.on_entry_filled("CE")
+
+    order_mgr = OrderManager(
+        kite=mock_kite,
+        signal_engine=engine,
+        notifier=mock_notifier,
+        lot_size=65,
+        live_order_placement=False,
+        firestore_service=mock_firestore,
+    )
+    order_mgr.restore_state(
+        symbol="NIFTY26D0125750CE",
+        entry_price=195.0,
+        trade_id="TRADE_20261130_093000_CE",
+        qty=65,
+    )
+
+    order_mgr.handle_exit(
+        reason="EOD 15:00 Watchdog Exit",
+        candle_time=datetime(2026, 11, 30, 15, 0, tzinfo=IST),
+    )
+
+    mock_kite.get_virtual_contract_note.assert_called_once()
+    fs_kwargs = mock_firestore.record_exit.call_args.kwargs
+    assert fs_kwargs["charges"]["source"] == "kite_contract_note"
+    assert fs_kwargs["charges"]["buy_charges"] == 28.93
+    assert fs_kwargs["charges"]["sell_charges"] == 56.18
+    assert fs_kwargs["charges"]["total"] == 85.11
+    assert fs_kwargs["pnl"] == 4204.89
+
+
+
+
 
 
