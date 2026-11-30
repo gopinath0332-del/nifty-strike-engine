@@ -42,6 +42,8 @@ def fetch_all_candles(
     start_date: date = date(2025, 12, 20),
     end_date: date | None = None,
     interval: str = "3minute",
+    out_file: str | None = None,
+    chunk_days: int = 60,
 ) -> pd.DataFrame:
     if end_date is None:
         end_date = datetime.now(tz=IST).date()
@@ -58,7 +60,6 @@ def fetch_all_candles(
 
     all_records = []
     current_start = start_date
-    chunk_days = 60  # fetch in 60-day blocks to stay well within Kite limits
 
     while current_start <= end_date:
         current_end = min(current_start + timedelta(days=chunk_days), end_date)
@@ -93,8 +94,9 @@ def fetch_all_candles(
     df = df.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
     df["date_only"] = df["date"].dt.date
 
-    out_file = os.path.join(os.path.dirname(__file__), "..", "data", f"nifty_{interval}_2026.csv")
-    os.makedirs(os.path.dirname(out_file), exist_ok=True)
+    if not out_file:
+        out_file = os.path.join(os.path.dirname(__file__), "..", "data", f"nifty_{interval}_2026.csv")
+    os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
     df.to_csv(out_file, index=False)
     logger.info("Saved %d total candles to %s", len(df), out_file)
     return df
@@ -104,6 +106,18 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", default="3minute", choices=["minute", "3minute", "5minute", "10minute", "15minute", "30minute"])
+    parser.add_argument("--start-date", default="2025-12-20", help="Start date YYYY-MM-DD (default: 2025-12-20)")
+    parser.add_argument("--end-date", default=None, help="End date YYYY-MM-DD (default: today)")
+    parser.add_argument("--out-file", default=None, help="Output CSV path")
+    parser.add_argument("--chunk-days", type=int, default=60, help="Days per API request chunk (default: 60)")
     args = parser.parse_args()
-    fetch_all_candles(interval=args.interval)
+    s_date = datetime.strptime(args.start_date, "%Y-%m-%d").date()
+    e_date = datetime.strptime(args.end_date, "%Y-%m-%d").date() if args.end_date else None
+    fetch_all_candles(
+        start_date=s_date,
+        end_date=e_date,
+        interval=args.interval,
+        out_file=args.out_file,
+        chunk_days=args.chunk_days,
+    )
 
