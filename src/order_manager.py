@@ -78,6 +78,11 @@ class OrderManager:
         strike_selection_mode: str = "DELTA",
         target_delta: float = 0.65,
         product: str = KiteConnect.PRODUCT_MIS,
+        strategy_id: str | None = None,
+        strategy_label: str | None = None,
+        strategy_description: str | None = None,
+        timeframe_minutes: int | None = None,
+        portfolio_name: str | None = None,
     ) -> None:
         self._kite   = kite
         self._engine = signal_engine
@@ -85,7 +90,12 @@ class OrderManager:
         self._base_qty = lot_size
         self._qty    = lot_size
         self._live   = live_order_placement
+        self._strategy_id = strategy_id
         self._strategy_name = strategy_name
+        self._strategy_label = strategy_label or strategy_name
+        self._strategy_description = strategy_description or ""
+        self._timeframe_minutes = timeframe_minutes
+        self._portfolio_name = portfolio_name
         self._firestore = firestore_service
         self._state_manager = state_manager
         self._sizer = position_sizer or PositionSizer(units_per_lot=65)
@@ -295,6 +305,9 @@ class OrderManager:
             candle_time=now_ts,
             qty=self._qty,
             charges=charges,
+            strategy_id=self._strategy_id,
+            strategy_name=self._strategy_name,
+            strategy_label=self._strategy_label if self._strategy_id else None,
         )
 
         # Update Firestore
@@ -668,13 +681,16 @@ class OrderManager:
                     "LIVE order aborted for %s: Insufficient margin (Required=₹%.2f, Available=₹%.2f, Shortfall=₹%.2f)",
                     symbol, required_margin, avail_balance, shortfall,
                 )
-                self._notify.margin_insufficient(
-                    symbol=symbol,
-                    option_type=option_type,
-                    required_margin=required_margin,
-                    available_balance=avail_balance,
-                    qty=self._qty,
-                )
+                margin_kwargs: dict[str, Any] = {
+                    "symbol": symbol,
+                    "option_type": option_type,
+                    "required_margin": required_margin,
+                    "available_balance": avail_balance,
+                    "qty": self._qty,
+                }
+                if self._strategy_id:
+                    margin_kwargs["strategy_label"] = self._strategy_label
+                self._notify.margin_insufficient(**margin_kwargs)
                 return
 
         fill_price: float | None = None
@@ -754,7 +770,9 @@ class OrderManager:
             logger.warning("Could not calculate Greeks for %s: %s", symbol, exc)
 
         # Unique Trade ID
-        trade_id = f"TRADE_{candle_time.astimezone(IST).strftime('%Y%m%d_%H%M%S')}_{option_type}"
+        ts_part = candle_time.astimezone(IST).strftime('%Y%m%d_%H%M%S')
+        id_prefix = f"TRADE_{self._strategy_id}" if self._strategy_id else "TRADE"
+        trade_id = f"{id_prefix}_{ts_part}_{option_type}"
         self._current_trade_id = trade_id
 
         # Persist open position to disk for crash recovery
@@ -769,6 +787,8 @@ class OrderManager:
                     qty=self._qty,
                     spot_price=spot,
                     product=self._default_product,
+                    strategy_id=self._strategy_id,
+                    strategy_name=self._strategy_name,
                 )
             except Exception as exc:
                 logger.warning("Failed to record entry in state manager: %s", exc)
@@ -794,6 +814,11 @@ class OrderManager:
                 indicators=indicators,
                 live_trade=self._live,
                 greeks=greeks_dict,
+                strategy_id=self._strategy_id,
+                strategy_label=self._strategy_label,
+                strategy_description=self._strategy_description,
+                timeframe_minutes=self._timeframe_minutes,
+                portfolio_name=self._portfolio_name,
             )
 
         iv_val = greeks.iv if greeks else None
@@ -807,6 +832,10 @@ class OrderManager:
                 iv=iv_val,
                 delta=delta_val,
                 expiry=expiry_display,
+                strategy_id=self._strategy_id,
+                strategy_name=self._strategy_name,
+                strategy_label=self._strategy_label if self._strategy_id else None,
+                timeframe_minutes=self._timeframe_minutes,
             )
         else:
             self._notify.pe_entry(
@@ -816,6 +845,10 @@ class OrderManager:
                 iv=iv_val,
                 delta=delta_val,
                 expiry=expiry_display,
+                strategy_id=self._strategy_id,
+                strategy_name=self._strategy_name,
+                strategy_label=self._strategy_label if self._strategy_id else None,
+                timeframe_minutes=self._timeframe_minutes,
             )
 
     def _fetch_fill_price(self, order_id: str, retries: int = 3, delay_s: float = 0.3) -> float | None:

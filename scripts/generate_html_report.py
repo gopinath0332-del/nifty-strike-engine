@@ -46,14 +46,19 @@ def generate_report(
     timeframe_label: str | None = None,
     lot_size_override: int | None = None,
     symbol_label: str = "NIFTY",
+    sizing_mode: str | None = None,
 ):
     try:
         cfg = get_settings()
         lot_size = lot_size_override or cfg.lot_size
         default_interval = cfg.candle_interval_minutes
+        cfg_sizing_mode = getattr(cfg, "sizing_mode", "FIXED")
     except Exception:
         lot_size = lot_size_override or 65
         default_interval = 5
+        cfg_sizing_mode = "FIXED"
+
+    effective_sizing_mode = (sizing_mode or cfg_sizing_mode or "FIXED").strip().upper()
 
     tf_label = timeframe_label or f"{default_interval}-min"
 
@@ -91,8 +96,10 @@ def generate_report(
     df.loc[(df["entry_hour"] == 9) | ((df["entry_hour"] == 10) & (df["entry_minute"] <= 30)), "time_slot"] = "Morning (09:15-10:30)"
     df.loc[(df["entry_hour"] >= 13), "time_slot"] = "Afternoon (13:00-14:45)"
 
-    # Base KPI Calculations (use dynamic_pnl as primary when dynamic sizing is present)
-    has_dynamic = all(c in df.columns for c in ("dynamic_lots", "dynamic_pnl", "dynamic_equity"))
+    # Base KPI Calculations (use dynamic_pnl only when sizing_mode is DYNAMIC)
+    has_dynamic = (effective_sizing_mode == "DYNAMIC") and all(
+        c in df.columns for c in ("dynamic_lots", "dynamic_pnl", "dynamic_equity")
+    )
     kpi_col = "dynamic_pnl" if has_dynamic else "pnl"
 
     total_trades = len(df)
@@ -449,6 +456,146 @@ def generate_report(
     pe_win_rsi = pe_df[pe_df["pnl"] > 0]["rsi"].mean() if not pe_df[pe_df["pnl"] > 0].empty else 0
     pe_loss_rsi = pe_df[pe_df["pnl"] <= 0]["rsi"].mean() if not pe_df[pe_df["pnl"] <= 0].empty else 0
 
+    # Portfolio Strategy-Wise Breakdown (when strategy_id column is present)
+    has_portfolio = "strategy_id" in df.columns
+    strategy_section_html = ""
+    strategy_selector_html = ""
+    strategy_filter_buttons_html = ""
+    strategy_chart_datasets: list[dict] = []
+    all_trades_payload: list[dict] = []
+    num_strategies = 1
+    min_date_str = str(df["date"].min())
+    max_date_str = str(df["date"].max())
+
+    if has_portfolio:
+        strat_palette = ["#38bdf8", "#10b981", "#f59e0b", "#a78bfa", "#f43f5e", "#ec4899", "#14b8a6"]
+        strat_groups = list(df.groupby("strategy_id", sort=False))
+        num_strategies = len(strat_groups)
+        total_port_pnl = float(df[kpi_col].sum())
+        strat_rows_html = []
+        filter_btns = []
+        select_opts = [f'<option value="all">All Strategies — Portfolio ({total_trades} trades)</option>']
+
+        for s_idx, (sid, s_df) in enumerate(strat_groups):
+            s_label = str(s_df["strategy_label"].iloc[0]) if "strategy_label" in s_df.columns else str(sid)
+            s_tf = f"{int(s_df['timeframe_minutes'].iloc[0])}m" if "timeframe_minutes" in s_df.columns else tf_label
+            s_trades = len(s_df)
+            s_ce = int((s_df["option_type"] == "CE").sum())
+            s_pe = int((s_df["option_type"] == "PE").sum())
+            s_wins = int((s_df[kpi_col] > 0).sum())
+            s_losses = s_trades - s_wins
+            s_wr = (s_wins / s_trades * 100) if s_trades else 0.0
+            s_pnl = float(s_df[kpi_col].sum())
+            s_gprof = float(s_df[s_df[kpi_col] > 0][kpi_col].sum())
+            s_gloss = abs(float(s_df[s_df[kpi_col] <= 0][kpi_col].sum()))
+            s_pf = f"{(s_gprof / s_gloss):.2f}" if s_gloss > 0 else "∞"
+            s_avg_w = float(s_df[s_df[kpi_col] > 0][kpi_col].mean()) if s_wins else 0.0
+            s_avg_l = abs(float(s_df[s_df[kpi_col] <= 0][kpi_col].mean())) if s_losses else 0.0
+            s_cum = s_df[kpi_col].cumsum()
+            s_dd = float((s_cum - s_cum.cummax()).min()) if not s_cum.empty else 0.0
+            s_contrib = (s_pnl / total_port_pnl * 100) if abs(total_port_pnl) > 1e-6 else 0.0
+            s_cls = "profit" if s_pnl >= 0 else "loss"
+            color = strat_palette[s_idx % len(strat_palette)]
+
+            select_opts.append(
+                f'<option value="{sid}">{sid} — {s_label} ({s_tf} • {s_trades} trades)</option>'
+            )
+
+            strat_rows_html.append(f"""
+            <tr style="cursor:pointer;" title="Click to view backtest details for {sid}" onclick="onSelectStrategy('{sid}')">
+                <td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{color};margin-right:8px;"></span><strong>{sid}</strong></td>
+                <td>{s_label}</td>
+                <td><span class="dur-tag">{s_tf}</span></td>
+                <td>{s_trades} <span style="color:var(--text-muted);font-size:11px;">({s_ce} CE / {s_pe} PE)</span></td>
+                <td><strong>{s_wr:.1f}%</strong> <span style="color:var(--text-muted);font-size:11px;">({s_wins}W/{s_losses}L)</span></td>
+                <td>{s_pf}</td>
+                <td><span class="profit">₹{s_avg_w:,.0f}</span> / <span class="loss">₹{s_avg_l:,.0f}</span></td>
+                <td class="loss">₹{abs(s_dd):,.2f}</td>
+                <td class="{s_cls}"><strong>₹{s_pnl:+,.2f}</strong></td>
+                <td><strong>{s_contrib:+.1f}%</strong></td>
+            </tr>
+            """)
+
+            filter_btns.append(
+                f'<button class="btn-filter" data-strat-btn="{sid}" onclick="onSelectStrategy(\'{sid}\')">{sid} ({s_trades})</button>'
+            )
+
+            # Align strategy cumulative P&L to portfolio trade timeline
+            aligned_cum = df[kpi_col].where(df["strategy_id"] == sid, 0.0).cumsum().round(2).tolist()
+            strategy_chart_datasets.append({
+                "label": f"{sid} ({s_label})",
+                "data": aligned_cum,
+                "borderColor": color,
+                "borderWidth": 2,
+                "tension": 0.15,
+                "pointRadius": 0,
+                "fill": False,
+            })
+
+        for _, r in df.iterrows():
+            all_trades_payload.append({
+                "sid": str(r["strategy_id"]),
+                "date": str(r["date"]),
+                "wd": str(r["weekday"]),
+                "slot": str(r["time_slot"]),
+                "type": str(r["option_type"]),
+                "dur": int(r["holding_mins"]),
+                "pnl": round(float(r["pnl"]), 2),
+                "kpnl": round(float(r[kpi_col]), 2),
+                "exit": str(r["exit_reason"]),
+                "rsi": round(float(r["rsi"]), 1) if pd.notna(r.get("rsi")) else None,
+            })
+
+        strategy_selector_html = f"""
+        <div class="controls-bar" style="margin-bottom:20px; background:var(--surface); border:1px solid var(--border); padding:12px 16px; border-radius:10px;">
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                <label for="strategySelect" style="font-size:13px; font-weight:700; color:var(--primary);">🎯 Select Strategy View:</label>
+                <select id="strategySelect" onchange="onSelectStrategy(this.value)" style="background:#0b0f19; border:1px solid var(--border); color:#fff; padding:8px 14px; border-radius:6px; font-size:13px; font-weight:600; min-width:320px; cursor:pointer;">
+                    {"".join(select_opts)}
+                </select>
+                <span id="strategyViewBadge" style="font-size:12px; color:var(--text-muted);">Showing full portfolio ({total_trades} trades)</span>
+            </div>
+        </div>
+        """
+
+        strategy_filter_buttons_html = (
+            '<div class="filter-group" style="margin-bottom:8px;">'
+            f'<button class="btn-filter active strat-filter" data-strat-btn="all" onclick="onSelectStrategy(\'all\')">All Strategies ({total_trades})</button>'
+            + "".join(filter_btns)
+            + "</div>"
+        )
+
+        strategy_section_html = f"""
+        <div class="section-header">🧩 Strategy-Wise Portfolio Breakdown ({num_strategies} {'Strategy' if num_strategies == 1 else 'Strategies'}) <span style="font-size:11.5px; font-weight:400; color:var(--text-muted);">— click any row to inspect</span></div>
+        <div class="panel" style="margin-bottom: 24px;">
+            <div style="overflow-x:auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Strategy ID</th>
+                            <th>Name / Label</th>
+                            <th>Timeframe</th>
+                            <th>Trades (CE / PE)</th>
+                            <th>Win Rate</th>
+                            <th>Profit Factor</th>
+                            <th>Avg Win / Loss</th>
+                            <th>Max DD</th>
+                            <th>Net P&amp;L</th>
+                            <th>Portfolio Share</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {"".join(strat_rows_html)}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="panel" style="margin-bottom: 28px;">
+            <div class="panel-title">📊 Cumulative P&amp;L by Strategy (Portfolio Timeline)</div>
+            <canvas id="strategyEquityChart" height="90"></canvas>
+        </div>
+        """
+
     # Build Trade rows HTML
     trade_rows_html = []
     for i, row in df.iterrows():
@@ -460,6 +607,10 @@ def generate_report(
         entry_time_str = str(row["entry_time"]).split(" ")[-1][:5]
         exit_time_str = str(row["exit_time"]).split(" ")[-1][:5]
         dur_mins = int(row["holding_mins"])
+
+        strat_id_val = str(row["strategy_id"]) if has_portfolio else ""
+        strat_td = f'<td><span class="reason-tag">{strat_id_val}</span></td>' if has_portfolio else ""
+        strat_attr = f' data-strategy="{strat_id_val}"' if has_portfolio else ""
 
         if has_dynamic:
             dpnl = float(row["dynamic_pnl"])
@@ -476,8 +627,9 @@ def generate_report(
             act_html = f'<span class="badge {act_cls}">{act_str}</span>' if act_cls else f'<span class="reason-tag">{act_str}</span>'
 
             row_html = f"""
-            <tr data-type="{row['option_type']}" data-outcome="{'win' if pnl > 0 else 'loss'}" data-exit="{row['exit_reason']}">
+            <tr data-type="{row['option_type']}" data-outcome="{'win' if pnl > 0 else 'loss'}" data-exit="{row['exit_reason']}"{strat_attr}>
                 <td><strong>#{i+1}</strong></td>
+                {strat_td}
                 <td>{row['date']}</td>
                 <td><code>{entry_time_str}</code></td>
                 <td><code>{exit_time_str}</code></td>
@@ -500,8 +652,9 @@ def generate_report(
             """
         else:
             row_html = f"""
-            <tr data-type="{row['option_type']}" data-outcome="{'win' if pnl > 0 else 'loss'}" data-exit="{row['exit_reason']}">
+            <tr data-type="{row['option_type']}" data-outcome="{'win' if pnl > 0 else 'loss'}" data-exit="{row['exit_reason']}"{strat_attr}>
                 <td><strong>#{i+1}</strong></td>
+                {strat_td}
                 <td>{row['date']}</td>
                 <td><code>{entry_time_str}</code></td>
                 <td><code>{exit_time_str}</code></td>
@@ -586,10 +739,12 @@ def generate_report(
                         <th>1-Lot P&amp;L</th>
                         <th>Dynamic P&amp;L</th>
                     </tr>"""
+        strat_th = '<th>Strategy</th>' if has_portfolio else ""
         table_header_html = f"""
                 <tr>
                     <th onclick="sortTable(0)"># ⬍</th>
-                    <th onclick="sortTable(1)">Date ⬍</th>
+                    {strat_th}
+                    <th>Date</th>
                     <th onclick="sortTable(2)">Entry ⬍</th>
                     <th onclick="sortTable(3)">Exit ⬍</th>
                     <th onclick="sortTable(4)">Duration ⬍</th>
@@ -617,10 +772,12 @@ def generate_report(
                         <th>Win %</th>
                         <th>Net P&amp;L</th>
                     </tr>"""
+        strat_th = '<th>Strategy</th>' if has_portfolio else ""
         table_header_html = f"""
                 <tr>
                     <th onclick="sortTable(0)"># ⬍</th>
-                    <th onclick="sortTable(1)">Date ⬍</th>
+                    {strat_th}
+                    <th>Date</th>
                     <th onclick="sortTable(2)">Entry ⬍</th>
                     <th onclick="sortTable(3)">Exit ⬍</th>
                     <th onclick="sortTable(4)">Duration ⬍</th>
@@ -911,47 +1068,49 @@ def generate_report(
 <div class="container">
     <header>
         <div>
-            <h1>📊 {symbol_label} Options Buying Strategy v9 ({tf_label})</h1>
-            <div class="subtitle">Backtest Ledger & Performance Intelligence • 2026-01-01 to 2026-11-06 ({tf_label} timeframe, {lot_size} qty)</div>
+            <h1>📊 {f"{symbol_label} — Portfolio Backtest Report" if has_portfolio else f"{symbol_label} Options Buying Strategy v9 ({tf_label})"}</h1>
+            <div class="subtitle">{f"Strategy-Wise &amp; Portfolio Performance Intelligence • {min_date_str} to {max_date_str} ({num_strategies} {'Strategy' if num_strategies == 1 else 'Strategies'}, {lot_size} qty)" if has_portfolio else f"Backtest Ledger &amp; Performance Intelligence • {min_date_str} to {max_date_str} ({tf_label} timeframe, {lot_size} qty)"}</div>
         </div>
-        <div class="header-tag">Strategy: {symbol_label}_V9</div>
+        <div class="header-tag">{f"Portfolio ({num_strategies} Active)" if has_portfolio else f"Strategy: {symbol_label}_V9"}</div>
     </header>
+
+    {strategy_selector_html}
 
     <!-- SECTION 1: Top-Level Quant & Risk KPI Cards -->
     <div class="grid-cards">
         <div class="card">
             <div class="card-label">{'Dynamic Net Profit / Loss' if has_dynamic else 'Net Profit / Loss'}</div>
-            <div class="card-val {'profit' if primary_pnl >= 0 else 'loss'}">₹{primary_pnl:+,.2f}</div>
-            <div class="card-sub">{f'ROI: <strong class="profit">{dyn_roi_pct:+.1f}%</strong> • 1-Lot: ₹{total_pnl:+,.0f}' if has_dynamic else f'Return on Margin: <strong class="profit">{roi_margin:+.1f}%</strong>'}</div>
+            <div id="kpiNetPnl" class="card-val {'profit' if primary_pnl >= 0 else 'loss'}">₹{primary_pnl:+,.2f}</div>
+            <div id="kpiNetSub" class="card-sub">{f'ROI: <strong class="profit">{dyn_roi_pct:+.1f}%</strong> • 1-Lot: ₹{total_pnl:+,.0f}' if has_dynamic else f'Return on Margin: <strong class="profit">{roi_margin:+.1f}%</strong>'}</div>
         </div>
         <div class="card">
             <div class="card-label">Overall Win Rate</div>
-            <div class="card-val">{win_rate:.1f}%</div>
-            <div class="card-sub">{winning_trades} Wins / {losing_trades} Losses ({total_trades} Trades)</div>
+            <div id="kpiWinRate" class="card-val">{win_rate:.1f}%</div>
+            <div id="kpiWinSub" class="card-sub">{winning_trades} Wins / {losing_trades} Losses ({total_trades} Trades)</div>
         </div>
         <div class="card">
             <div class="card-label">📈 CE Trades Breakdown</div>
-            <div class="card-val" style="color:var(--primary);">
+            <div id="kpiCeVal" class="card-val" style="color:var(--primary);">
                 {ce_wins}W / {ce_losses}L
             </div>
-            <div class="card-sub { 'profit' if ce_pnl >= 0 else 'loss' }">{ce_win_rate:.1f}% Win Rate • ₹{ce_pnl:+,.2f}</div>
+            <div id="kpiCeSub" class="card-sub { 'profit' if ce_pnl >= 0 else 'loss' }">{ce_win_rate:.1f}% Win Rate • ₹{ce_pnl:+,.2f}</div>
         </div>
         <div class="card">
             <div class="card-label">📉 PE Trades Breakdown</div>
-            <div class="card-val" style="color:var(--amber);">
+            <div id="kpiPeVal" class="card-val" style="color:var(--amber);">
                 {pe_wins}W / {pe_losses}L
             </div>
-            <div class="card-sub { 'profit' if pe_pnl >= 0 else 'loss' }">{pe_win_rate:.1f}% Win Rate • ₹{pe_pnl:+,.2f}</div>
+            <div id="kpiPeSub" class="card-sub { 'profit' if pe_pnl >= 0 else 'loss' }">{pe_win_rate:.1f}% Win Rate • ₹{pe_pnl:+,.2f}</div>
         </div>
         <div class="card">
             <div class="card-label">Risk-Reward Ratio</div>
-            <div class="card-val" style="color:var(--purple);">{rr_ratio:.2f} : 1</div>
-            <div class="card-sub">Avg Win: <span class="profit">₹{avg_win:,.0f}</span> | Avg Loss: <span class="loss">₹{avg_loss:,.0f}</span></div>
+            <div id="kpiRrVal" class="card-val" style="color:var(--purple);">{rr_ratio:.2f} : 1</div>
+            <div id="kpiRrSub" class="card-sub">Avg Win: <span class="profit">₹{avg_win:,.0f}</span> | Avg Loss: <span class="loss">₹{avg_loss:,.0f}</span></div>
         </div>
         <div class="card">
             <div class="card-label">Profit Factor & Drawdown</div>
-            <div class="card-val">{profit_factor}</div>
-            <div class="card-sub">Max DD: <strong style="color:var(--red);">₹{(dyn_max_dd_inr if has_dynamic else max_drawdown):,.2f}</strong>{f' ({dyn_max_dd_pct:.1f}%)' if has_dynamic else ''}</div>
+            <div id="kpiPfVal" class="card-val">{profit_factor}</div>
+            <div id="kpiPfSub" class="card-sub">Max DD: <strong style="color:var(--red);">₹{(dyn_max_dd_inr if has_dynamic else max_drawdown):,.2f}</strong>{f' ({dyn_max_dd_pct:.1f}%)' if has_dynamic else ''}</div>
         </div>
         <div class="card">
             <div class="card-label">Sharpe & Sortino</div>
@@ -960,10 +1119,12 @@ def generate_report(
         </div>
         <div class="card">
             <div class="card-label">Win / Loss Streaks</div>
-            <div class="card-val"><span class="profit">{max_consec_wins}W</span> / <span class="loss">{max_consec_losses}L</span></div>
+            <div id="kpiStreakVal" class="card-val"><span class="profit">{max_consec_wins}W</span> / <span class="loss">{max_consec_losses}L</span></div>
             <div class="card-sub">Max Consecutive Run</div>
         </div>
     </div>
+
+    {strategy_section_html}
 
     <!-- Dual Charts & Monthly Panel -->
     <div class="chart-row">
@@ -1032,7 +1193,7 @@ def generate_report(
                         <th>Net P&L</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="dowTbody">
                     {"".join(dow_rows_html)}
                 </tbody>
             </table>
@@ -1050,11 +1211,11 @@ def generate_report(
                         <th>Net P&L</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="slotTbody">
                     {"".join(slot_rows_html)}
                 </tbody>
             </table>
-            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:12.5px;">
+            <div id="holdingStats" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:12.5px;">
                 <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
                     <span style="color:var(--text-muted);">Avg Holding Time:</span>
                     <strong>{avg_duration:.0f} mins (~{avg_duration/60:.1f} hrs)</strong>
@@ -1083,11 +1244,11 @@ def generate_report(
                         <th>Net P&L</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="exitTbody">
                     {"".join(exit_rows_html)}
                 </tbody>
             </table>
-            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:12.5px;">
+            <div id="rsiStats" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:12.5px;">
                 <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
                     <span style="color:var(--text-muted);">Avg CE Entry RSI:</span>
                     <span>Wins: <strong class="profit">{ce_win_rsi:.1f}</strong> | Losses: <strong class="loss">{ce_loss_rsi:.1f}</strong></span>
@@ -1102,6 +1263,7 @@ def generate_report(
 
     <!-- SECTION 4: Interactive Trade Ledger with Filters & Search -->
     <div class="section-header">📑 Complete Interactive Trade Ledger ({total_trades} Trades)</div>
+    {strategy_filter_buttons_html}
     <div class="controls-bar">
         <div class="filter-group">
             <button class="btn-filter active" onclick="setFilter('all', this)">All ({total_trades})</button>
@@ -1156,7 +1318,7 @@ def generate_report(
             pointRadius: 1,
         }});
     }}
-    new Chart(ctxEquity, {{
+    const equityChartObj = new Chart(ctxEquity, {{
         type: 'line',
         data: {{
             labels: {json.dumps(chart_labels)},
@@ -1197,7 +1359,7 @@ def generate_report(
             pointRadius: 0,
         }});
     }}
-    new Chart(ctxDD, {{
+    const ddChartObj = new Chart(ctxDD, {{
         type: 'line',
         data: {{
             labels: {json.dumps(chart_labels)},
@@ -1243,14 +1405,191 @@ def generate_report(
         }});
     }}
 
+    // 2B. Strategy-Wise Cumulative P&L Chart
+    const stratCanvas = document.getElementById('strategyEquityChart');
+    if (stratCanvas) {{
+        const stratDatasets = {json.dumps(strategy_chart_datasets)};
+        new Chart(stratCanvas.getContext('2d'), {{
+            type: 'line',
+            data: {{
+                labels: {json.dumps(chart_labels)},
+                datasets: stratDatasets
+            }},
+            options: {{
+                responsive: true,
+                interaction: {{ mode: 'index', intersect: false }},
+                plugins: {{ legend: {{ display: true, labels: {{ color: '#94a3b8' }} }} }},
+                scales: {{
+                    x: {{ grid: {{ display: false }}, ticks: {{ color: '#94a3b8', maxTicksLimit: 10 }} }},
+                    y: {{ grid: {{ color: 'rgba(148, 163, 184, 0.08)' }}, ticks: {{ color: '#94a3b8', callback: v => '₹' + v.toLocaleString() }} }}
+                }}
+            }}
+        }});
+    }}
+
     // 3. Interactive Filtering
     let currentCategory = 'all';
+    let currentStrategy = 'all';
 
     function setFilter(cat, btn) {{
         currentCategory = cat;
-        document.querySelectorAll('.btn-filter').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.controls-bar .btn-filter').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         applyFilters();
+    }}
+
+    const ALL_TRADES_DATA = {json.dumps(all_trades_payload)};
+    const BASE_CHART_LABELS = {json.dumps(chart_labels)};
+    const BASE_FIXED_PNL = {json.dumps(chart_pnl)};
+    const BASE_DYN_PNL = {json.dumps(chart_dyn_pnl)};
+    const BASE_FIXED_DD = {json.dumps(chart_dd)};
+    const BASE_DYN_DD = {json.dumps(chart_dyn_dd)};
+
+    function _fmtInr(v, signed = false) {{
+        const abs = Math.abs(v).toLocaleString('en-IN', {{ minimumFractionDigits: 2, maximumFractionDigits: 2 }});
+        if (!signed) return '₹' + abs;
+        return (v >= 0 ? '+₹' : '-₹') + abs;
+    }}
+
+    function onSelectStrategy(stratId) {{
+        currentStrategy = stratId || 'all';
+        const sel = document.getElementById('strategySelect');
+        if (sel && sel.value !== currentStrategy) sel.value = currentStrategy;
+
+        document.querySelectorAll('button[data-strat-btn]').forEach(b => {{
+            b.classList.toggle('active', b.getAttribute('data-strat-btn') === currentStrategy);
+        }});
+
+        if (ALL_TRADES_DATA.length > 0) {{
+            const subset = currentStrategy === 'all'
+                ? ALL_TRADES_DATA
+                : ALL_TRADES_DATA.filter(t => t.sid === currentStrategy);
+
+            const badge = document.getElementById('strategyViewBadge');
+            if (badge) {{
+                badge.textContent = currentStrategy === 'all'
+                    ? `Showing full portfolio (${{subset.length}} trades)`
+                    : `Showing ${{currentStrategy}} (${{subset.length}} trades)`;
+            }}
+
+            const n = subset.length;
+            const wins = subset.filter(t => t.kpnl > 0);
+            const losses = subset.filter(t => t.kpnl <= 0);
+            const wr = n ? (wins.length / n * 100) : 0;
+            const netPnl = subset.reduce((s, t) => s + t.kpnl, 0);
+            const basePnl = subset.reduce((s, t) => s + t.pnl, 0);
+            const ceTrades = subset.filter(t => t.type === 'CE');
+            const peTrades = subset.filter(t => t.type === 'PE');
+            const ceWins = ceTrades.filter(t => t.kpnl > 0).length;
+            const peWins = peTrades.filter(t => t.kpnl > 0).length;
+            const cePnl = ceTrades.reduce((s, t) => s + t.kpnl, 0);
+            const pePnl = peTrades.reduce((s, t) => s + t.kpnl, 0);
+            const avgWin = wins.length ? (wins.reduce((s, t) => s + t.kpnl, 0) / wins.length) : 0;
+            const avgLoss = losses.length ? Math.abs(losses.reduce((s, t) => s + t.kpnl, 0) / losses.length) : 0;
+            const rr = avgLoss > 0 ? (avgWin / avgLoss) : 0;
+            const gProf = wins.reduce((s, t) => s + t.kpnl, 0);
+            const gLoss = Math.abs(losses.reduce((s, t) => s + t.kpnl, 0));
+            const pf = gLoss > 0 ? (gProf / gLoss).toFixed(2) : '∞';
+
+            let cum = 0, peak = 0, maxDd = 0;
+            const labels = [], cumSeries = [], ddSeries = [];
+            let curW = 0, curL = 0, maxW = 0, maxL = 0;
+            subset.forEach(t => {{
+                cum += t.kpnl;
+                if (cum > peak) peak = cum;
+                const dd = cum - peak;
+                if (Math.abs(dd) > maxDd) maxDd = Math.abs(dd);
+                labels.push(t.date);
+                cumSeries.push(Number(cum.toFixed(2)));
+                ddSeries.push(Number(dd.toFixed(2)));
+                if (t.kpnl > 0) {{ curW++; curL = 0; if (curW > maxW) maxW = curW; }}
+                else {{ curL++; curW = 0; if (curL > maxL) maxL = curL; }}
+            }});
+
+            const setTxt = (id, html) => {{ const el = document.getElementById(id); if (el) el.innerHTML = html; }};
+            const netEl = document.getElementById('kpiNetPnl');
+            if (netEl) {{
+                netEl.className = 'card-val ' + (netPnl >= 0 ? 'profit' : 'loss');
+                netEl.textContent = _fmtInr(netPnl, true);
+            }}
+            setTxt('kpiNetSub', `1-Lot Base: ${{_fmtInr(basePnl, true)}}`);
+            setTxt('kpiWinRate', `${{wr.toFixed(1)}}%`);
+            setTxt('kpiWinSub', `${{wins.length}} Wins / ${{losses.length}} Losses (${{n}} Trades)`);
+            setTxt('kpiCeVal', `${{ceWins}}W / ${{ceTrades.length - ceWins}}L`);
+            setTxt('kpiCeSub', `${{ceTrades.length ? (ceWins/ceTrades.length*100).toFixed(1) : '0.0'}}% Win Rate • ${{_fmtInr(cePnl, true)}}`);
+            setTxt('kpiPeVal', `${{peWins}}W / ${{peTrades.length - peWins}}L`);
+            setTxt('kpiPeSub', `${{peTrades.length ? (peWins/peTrades.length*100).toFixed(1) : '0.0'}}% Win Rate • ${{_fmtInr(pePnl, true)}}`);
+            setTxt('kpiRrVal', `${{rr.toFixed(2)}} : 1`);
+            setTxt('kpiRrSub', `Avg Win: <span class="profit">${{_fmtInr(avgWin)}}</span> | Avg Loss: <span class="loss">${{_fmtInr(avgLoss)}}</span>`);
+            setTxt('kpiPfVal', `${{pf}}`);
+            setTxt('kpiPfSub', `Max DD: <strong style="color:var(--red);">${{_fmtInr(maxDd)}}</strong>`);
+            setTxt('kpiStreakVal', `<span class="profit">${{maxW}}W</span> / <span class="loss">${{maxL}}L</span>`);
+
+            // Update Equity & Drawdown Charts
+            if (currentStrategy === 'all') {{
+                equityChartObj.data.labels = BASE_CHART_LABELS;
+                if (BASE_DYN_PNL.length > 0) {{
+                    equityChartObj.data.datasets[0].data = BASE_DYN_PNL;
+                    equityChartObj.data.datasets[1].data = BASE_FIXED_PNL;
+                }} else {{
+                    equityChartObj.data.datasets[0].data = BASE_FIXED_PNL;
+                }}
+                ddChartObj.data.labels = BASE_CHART_LABELS;
+                if (BASE_DYN_DD.length > 0) {{
+                    ddChartObj.data.datasets[0].data = BASE_DYN_DD;
+                    ddChartObj.data.datasets[1].data = BASE_FIXED_DD;
+                }} else {{
+                    ddChartObj.data.datasets[0].data = BASE_FIXED_DD;
+                }}
+            }} else {{
+                equityChartObj.data.labels = labels;
+                equityChartObj.data.datasets.forEach(ds => {{ ds.data = cumSeries; }});
+                ddChartObj.data.labels = labels;
+                ddChartObj.data.datasets.forEach(ds => {{ ds.data = ddSeries; }});
+            }}
+            equityChartObj.update();
+            ddChartObj.update();
+
+            // Update Day-of-Week, Entry Window, Exit Diagnostics tables
+            const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+            const dowEl = document.getElementById('dowTbody');
+            if (dowEl) {{
+                dowEl.innerHTML = dayOrder.map(d => {{
+                    const g = subset.filter(t => t.wd === d);
+                    if (!g.length) return '';
+                    const gw = g.filter(t => t.kpnl > 0).length;
+                    const gp = g.reduce((s, t) => s + t.kpnl, 0);
+                    return `<tr><td><strong>${{d}}</strong></td><td>${{g.length}}</td><td>${{(gw/g.length*100).toFixed(1)}}%</td><td>${{gw}}W / ${{g.length - gw}}L</td><td class="${{gp>=0?'profit':'loss'}}">${{_fmtInr(gp, true)}}</td></tr>`;
+                }}).join('');
+            }}
+
+            const slotEl = document.getElementById('slotTbody');
+            if (slotEl) {{
+                const slots = [...new Set(subset.map(t => t.slot))];
+                slotEl.innerHTML = slots.map(sl => {{
+                    const g = subset.filter(t => t.slot === sl);
+                    const gw = g.filter(t => t.kpnl > 0).length;
+                    const gp = g.reduce((s, t) => s + t.kpnl, 0);
+                    return `<tr><td><strong>${{sl}}</strong></td><td>${{g.length}}</td><td>${{(gw/g.length*100).toFixed(1)}}%</td><td class="${{gp>=0?'profit':'loss'}}">${{_fmtInr(gp, true)}}</td></tr>`;
+                }}).join('');
+            }}
+
+            const exitEl = document.getElementById('exitTbody');
+            if (exitEl) {{
+                const exits = [...new Set(subset.map(t => t.exit))];
+                exitEl.innerHTML = exits.map(ex => {{
+                    const g = subset.filter(t => t.exit === ex);
+                    const gw = g.filter(t => t.kpnl > 0).length;
+                    const gp = g.reduce((s, t) => s + t.kpnl, 0);
+                    return `<tr><td><strong>${{ex}}</strong></td><td>${{g.length}}</td><td>${{(gw/g.length*100).toFixed(1)}}%</td><td>${{gw}}W / ${{g.length - gw}}L</td><td class="${{gp>=0?'profit':'loss'}}">${{_fmtInr(gp, true)}}</td></tr>`;
+                }}).join('');
+            }}
+        }}
+        applyFilters();
+    }}
+
+    function setStrategyFilter(stratId, btn) {{
+        onSelectStrategy(stratId);
     }}
 
     function applyFilters() {{
@@ -1262,6 +1601,7 @@ def generate_report(
             const type = row.getAttribute('data-type');
             const outcome = row.getAttribute('data-outcome');
             const exit = row.getAttribute('data-exit');
+            const strat = row.getAttribute('data-strategy') || 'all';
             const text = (row.textContent || row.innerText).toUpperCase();
 
             let matchesCat = false;
@@ -1273,8 +1613,9 @@ def generate_report(
             else if (currentCategory === 'EOD' && exit.includes('EOD')) matchesCat = true;
             else if (currentCategory === 'ST Flip' && exit.includes('ST Flip')) matchesCat = true;
 
+            const matchesStrat = (currentStrategy === 'all') || (strat === currentStrategy);
             const matchesSearch = text.indexOf(search) > -1;
-            row.style.display = (matchesCat && matchesSearch) ? "" : "none";
+            row.style.display = (matchesCat && matchesStrat && matchesSearch) ? "" : "none";
         }}
     }}
 

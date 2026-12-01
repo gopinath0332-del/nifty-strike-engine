@@ -109,6 +109,8 @@ class StateManager:
         qty: int,
         spot_price: float,
         product: str = "MIS",
+        strategy_id: str | None = None,
+        strategy_name: str | None = None,
     ) -> None:
         """
         Creates active position json file only when a position is placed.
@@ -125,6 +127,10 @@ class StateManager:
             "spot_price": float(spot_price),
             "product": str(product or "MIS").upper(),
         }
+        if strategy_id:
+            state["strategy_id"] = strategy_id
+        if strategy_name:
+            state["strategy_name"] = strategy_name
         self.save_state(state)
 
     def record_exit(self) -> None:
@@ -160,6 +166,8 @@ class StateManager:
         signal_engine: SignalEngine,
         live_mode: bool,
         notifier: DiscordNotifier | None = None,
+        adopt_orphans: bool = True,
+        check_broker_traded_today: bool = True,
     ) -> dict[str, Any]:
         """
         Reconciles in-memory state with disk and broker positions on startup.
@@ -194,7 +202,7 @@ class StateManager:
             product = str(active_pos.get("product") or "MIS").upper()
 
             if live_mode and kite:
-                broker_pos = self._find_broker_open_position(kite)
+                broker_pos = self._find_broker_open_position(kite, symbol=symbol)
                 if broker_pos:
                     # Verified open on Kite! Re-adopt it.
                     broker_sym = broker_pos["tradingsymbol"]
@@ -258,7 +266,7 @@ class StateManager:
         # --------------------------------------------------------------
         if live_mode and kite:
             # Check if broker has an open position (e.g. orphan position)
-            broker_pos = self._find_broker_open_position(kite)
+            broker_pos = self._find_broker_open_position(kite) if adopt_orphans else None
             if broker_pos:
                 broker_sym = broker_pos["tradingsymbol"]
                 broker_qty = int(broker_pos["quantity"])
@@ -300,7 +308,7 @@ class StateManager:
                 return {"status": "orphan_position_adopted", "trade_today": 1, "symbol": broker_sym}
 
             # No open position on broker: check if a trade completed earlier today
-            traded_today = self._has_broker_traded_today(kite)
+            traded_today = self._has_broker_traded_today(kite) if check_broker_traded_today else False
             trade_today_val = 1 if traded_today else 0
 
             signal_engine.restore_state(position=None, trade_today=trade_today_val, last_reset_date=today)
@@ -317,7 +325,9 @@ class StateManager:
     # Broker Inspection Helpers
     # ------------------------------------------------------------------
 
-    def _find_broker_open_position(self, kite: KiteConnect) -> dict[str, Any] | None:
+    def _find_broker_open_position(
+        self, kite: KiteConnect, symbol: str | None = None
+    ) -> dict[str, Any] | None:
         """Inspects Kite net positions for an open NIFTY option."""
         try:
             positions_data = kite.positions()
@@ -327,6 +337,8 @@ class StateManager:
                 sym = str(pos.get("tradingsymbol", ""))
                 product = str(pos.get("product", ""))
                 if qty > 0 and sym.startswith("NIFTY") and (sym.endswith("CE") or sym.endswith("PE")):
+                    if symbol and sym != symbol:
+                        continue
                     logger.info("Found open broker position: %s (qty=%d product=%s)", sym, qty, product)
                     return pos
         except Exception as exc:

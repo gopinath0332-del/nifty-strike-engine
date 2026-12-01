@@ -61,3 +61,21 @@ sizing:
   min_trades_per_scale: 40 # Minimum trade count on current tier before scaling up (Fixed-Ratio mode)
   step_down_dd_pct: 12.0 # Drawdown % from peak equity to trigger step-down (Fixed-Ratio mode)
 
+# Portfolio Configuration (Multi-Strategy Deployment — up to 7 strategies)
+portfolio:
+  name: "NIFTY_PORTFOLIO_V1"
+  strategies:
+    - id: "strategy_1"
+      name: "NIFTY_OPTIONS_BUY_V9"
+      label: "Strategy #1 — Base CE/PE Breakout"
+      description: "5m Supertrend + RSI + Bollinger Bands + Pivot R1/S1 breakout"
+      enabled: true # Set to false to disable this strategy in live & backtest
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: true
+
+

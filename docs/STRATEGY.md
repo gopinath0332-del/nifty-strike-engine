@@ -116,3 +116,16 @@ Backtested on **NIFTY 50 5-minute candles** (`2026-01-02` to `2026-11-06`, **133
 
 - **Consistency over 1% Spot:** A fixed 1% premium target (`~₹240`) buys inconsistent deltas across the week (`0.55` to `0.90+`), resulting in the lowest Profit Factor (`1.72`) and negative CE P&L (`-₹3,228`) at 14% IV.
 - **Why `0.65` for Fixed Lot:** Delivers `+₹10,970` higher net profit than the legacy 1% rule (`+₹1,50,531` vs `+₹1,39,561`) with lower max drawdown (`₹18,411` vs `₹18,925`), higher Profit Factor (`1.89` vs `1.72`), positive CE performance, and ~12% lower capital outlay per lot (`~₹13,657` vs `~₹15,574`).
+
+---
+
+## 8. Multi-Strategy Portfolio Architecture
+
+The engine supports deploying multiple independent NIFTY options strategies (up to 7) as a single unified portfolio (`portfolio` section in `config/settings.yml`):
+
+- **Strategy #1 (`strategy_1`):** Base CE/PE Breakout (`NIFTY_OPTIONS_BUY_V9`, 5m).
+- **Enable / Disable Toggle:** Each strategy has `enabled: true/false` in `config/settings.yml` to control both live execution and portfolio backtesting.
+- **Multi-Timeframe & Independent Concurrency:** `SessionManager` maintains a separate `CandleBuilder` and rolling buffer per unique `timeframe_minutes`. Each enabled strategy manages its own `SignalEngine`, `OrderManager`, and `data/active_position_<strategy_id>.json` state file, allowing simultaneous positions across strategies.
+- **Shared Capital Pool:** All strategies draw from a single shared `PositionSizer` (`sizing.initial_capital`).
+- **Discord & Firestore:** Discord embeds include the strategy label, ID, and timeframe; Firestore `record_entry()` persists `strategy_id`, `strategy_name`, and `strategy_details` on every opened trade.
+- **Portfolio Backtest:** Run `python scripts/run_portfolio_backtest.py` to backtest all enabled strategies together against the shared capital pool.

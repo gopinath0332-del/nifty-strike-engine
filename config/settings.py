@@ -15,7 +15,7 @@ import os
 import re
 from typing import Any
 import yaml
-from pydantic import field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SETTINGS_YML_PATH = os.path.join(os.path.dirname(__file__), "settings.yml")
@@ -139,7 +139,63 @@ def _load_yaml_settings(yaml_path: str | None = None) -> dict:
     if "step_down_dd_pct" in sz:
         parsed["sizing_step_down_dd_pct"] = float(sz["step_down_dd_pct"])
 
+    # Portfolio settings
+    pf = doc.get("portfolio", {})
+    if isinstance(pf, dict):
+        if "name" in pf:
+            parsed["portfolio_name"] = str(pf["name"]).strip()
+        if "strategies" in pf and isinstance(pf["strategies"], list):
+            parsed["portfolio_strategies"] = pf["strategies"]
+
     return parsed
+
+
+class StrategyConfig(BaseModel):
+    """Configuration for a single strategy within the portfolio."""
+
+    id: str
+    name: str
+    label: str = ""
+    description: str = ""
+    enabled: bool = True
+    timeframe_minutes: int = 5
+    max_trades_per_day: int = 1
+    strike_selection_mode: str = "DELTA"
+    target_delta: float = 0.65
+    entry_cutoff_time: str = "14:45"
+    eod_exit_time: str = "15:20"
+    skip_first_candle: bool = True
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _normalize(self) -> "StrategyConfig":
+        self.id = self.id.strip()
+        self.name = self.name.strip()
+        if not self.label:
+            self.label = self.name
+        self.strike_selection_mode = self.strike_selection_mode.strip().upper()
+        pattern = re.compile(r"^\d{2}:\d{2}$")
+        for field_name in ("entry_cutoff_time", "eod_exit_time"):
+            val = getattr(self, field_name)
+            if not pattern.match(val):
+                raise ValueError(f"{self.id}.{field_name} must be HH:MM, got '{val}'")
+        if self.timeframe_minutes < 1:
+            raise ValueError(f"{self.id}.timeframe_minutes must be >= 1, got {self.timeframe_minutes}")
+        if self.strike_selection_mode not in ("DELTA", "PREMIUM"):
+            raise ValueError(f"{self.id}.strike_selection_mode must be DELTA or PREMIUM")
+        if not (0.05 <= self.target_delta <= 0.95):
+            raise ValueError(f"{self.id}.target_delta must be between 0.05 and 0.95")
+        return self
+
+    @property
+    def entry_cutoff_hhmm(self) -> tuple[int, int]:
+        h, m = self.entry_cutoff_time.split(":")
+        return int(h), int(m)
+
+    @property
+    def eod_exit_hhmm(self) -> tuple[int, int]:
+        h, m = self.eod_exit_time.split(":")
+        return int(h), int(m)
 
 
 class Settings(BaseSettings):
@@ -209,6 +265,10 @@ class Settings(BaseSettings):
     sizing_min_trades_per_scale: int = 40
     sizing_step_down_dd_pct: float = 12.0
 
+    # Portfolio settings
+    portfolio_name: str = "NIFTY_PORTFOLIO_V1"
+    portfolio_strategies: list[StrategyConfig] = Field(default_factory=list)
+
     @classmethod
     def load(cls, yaml_path: str = SETTINGS_YML_PATH) -> "Settings":
         """
@@ -248,7 +308,29 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"target_delta must be between 0.05 and 0.95, got {self.target_delta}"
             )
+        if not self.portfolio_strategies:
+            self.portfolio_strategies = [
+                StrategyConfig(
+                    id="strategy_1",
+                    name=self.strategy_name,
+                    label=f"Strategy #1 — {self.strategy_name}",
+                    description="Base CE/PE Breakout Strategy",
+                    enabled=True,
+                    timeframe_minutes=self.candle_interval_minutes,
+                    max_trades_per_day=self.max_trades_per_day,
+                    strike_selection_mode=self.strike_selection_mode,
+                    target_delta=self.target_delta,
+                    entry_cutoff_time=self.entry_cutoff_time,
+                    eod_exit_time=self.eod_exit_time,
+                    skip_first_candle=self.skip_first_candle,
+                )
+            ]
         return self
+
+    @property
+    def enabled_strategies(self) -> list[StrategyConfig]:
+        """Return only enabled strategies in the portfolio."""
+        return [s for s in self.portfolio_strategies if s.enabled]
 
     @property
     def entry_cutoff_hhmm(self) -> tuple[int, int]:
