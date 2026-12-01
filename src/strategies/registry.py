@@ -1,0 +1,66 @@
+"""
+src/strategies/registry.py
+==========================
+Registry and factory for portfolio strategies.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any, Callable
+
+from src.strategies.base import BaseStrategy
+from src.strategies.base_v9 import BaseV9Strategy
+
+if TYPE_CHECKING:
+    from config.settings import Settings, StrategyConfig
+
+logger = logging.getLogger(__name__)
+
+_STRATEGY_REGISTRY: dict[str, type[BaseStrategy]] = {
+    "strategy_1": BaseV9Strategy,
+    "NIFTY_OPTIONS_BUY_V9": BaseV9Strategy,
+}
+
+
+def register_strategy(key: str, strategy_cls: type[BaseStrategy]) -> None:
+    """Register a strategy class by id or strategy name."""
+    _STRATEGY_REGISTRY[key] = strategy_cls
+
+
+def create_strategy(
+    config: StrategyConfig,
+    settings: Settings | None = None,
+    state_manager: Any = None,
+) -> BaseStrategy:
+    """Instantiate a strategy from its StrategyConfig."""
+    cls = _STRATEGY_REGISTRY.get(config.id) or _STRATEGY_REGISTRY.get(config.name)
+    if cls is None:
+        raise ValueError(
+            f"Unknown strategy '{config.id}' / '{config.name}'. "
+            f"Registered keys: {sorted(_STRATEGY_REGISTRY.keys())}"
+        )
+    return cls(config=config, settings=settings, state_manager=state_manager)
+
+
+def build_portfolio(
+    settings: Settings,
+    state_manager_factory: Callable[[StrategyConfig], Any] | None = None,
+) -> list[BaseStrategy]:
+    """Instantiate all enabled strategies from settings.portfolio_strategies."""
+    strategies: list[BaseStrategy] = []
+    for cfg in settings.portfolio_strategies:
+        if not cfg.enabled:
+            logger.info("Strategy '%s' (%s) is disabled in settings — skipping.", cfg.id, cfg.name)
+            continue
+        sm = state_manager_factory(cfg) if state_manager_factory else None
+        strat = create_strategy(cfg, settings=settings, state_manager=sm)
+        strategies.append(strat)
+        logger.info(
+            "Loaded portfolio strategy: %s (%s) | TF=%dm | Delta=%.2f",
+            strat.strategy_id,
+            strat.name,
+            strat.timeframe_minutes,
+            cfg.target_delta,
+        )
+    return strategies

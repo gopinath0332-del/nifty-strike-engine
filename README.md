@@ -140,6 +140,21 @@ python main.py
 
 ---
 
+## Multi-Strategy Portfolio & Backtesting
+
+The engine supports running multiple NIFTY options strategies (up to 7) as a single portfolio configured in `config/settings.yml` under `portfolio.strategies` (with `strategy_1` as the Base CE/PE Breakout strategy):
+
+- **Enable/Disable Strategies:** Set `enabled: true` or `enabled: false` per strategy in `config/settings.yml` to include or exclude it in both live trading and portfolio backtesting.
+- **Multi-Timeframe Support:** Each strategy specifies its own `timeframe_minutes` (e.g. `5`, `15`). `SessionManager` builds independent candle streams and evaluates strategies concurrently against a shared capital pool.
+- **Discord & Firestore:** Trade alerts and Firestore documents (`strategy_id`, `strategy_name`, `strategy_details`) clearly identify which strategy generated each trade.
+- **Portfolio Backtest:**
+  ```bash
+  python scripts/run_portfolio_backtest.py
+  python scripts/run_portfolio_backtest.py --data-file data/nifty_5minute_5yr.csv --start-date 2021-11-29 --tag 5yr
+  ```
+
+---
+
 ## Raspberry Pi 5 Production Deployment
 
 The engine is designed to run headlessly as **`root`** via systemd.

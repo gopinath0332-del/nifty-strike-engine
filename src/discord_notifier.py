@@ -49,6 +49,29 @@ _COLOR = {
 }
 
 
+def _format_strategy_badge(
+    strategy_id: str | None = None,
+    strategy_name: str | None = None,
+    strategy_label: str | None = None,
+    timeframe_minutes: int | None = None,
+) -> str | None:
+    """Build a concise human-readable strategy string for Discord embeds."""
+    display = strategy_label or strategy_name or strategy_id
+    if not display:
+        return None
+    parts = [f"**{display}**"]
+    meta = []
+    if strategy_id and strategy_id not in display:
+        meta.append(strategy_id)
+    if strategy_name and strategy_name not in display:
+        meta.append(strategy_name)
+    if timeframe_minutes is not None:
+        meta.append(f"{timeframe_minutes}m")
+    if meta:
+        parts.append(f"(`{' | '.join(meta)}`)")
+    return " ".join(parts)
+
+
 class DiscordNotifier:
     """
     Formats and delivers structured Discord webhook embeds asynchronously
@@ -96,15 +119,26 @@ class DiscordNotifier:
         iv: float | None = None,
         delta: float | None = None,
         expiry: str | None = None,
+        strategy_id: str | None = None,
+        strategy_name: str | None = None,
+        strategy_label: str | None = None,
+        timeframe_minutes: int | None = None,
     ) -> None:
-        fields = [
-            ("Contract", symbol, True),
-        ]
+        fields: list[tuple[str, str, bool]] = []
+        strat_badge = _format_strategy_badge(
+            strategy_id=strategy_id,
+            strategy_name=strategy_name,
+            strategy_label=strategy_label,
+            timeframe_minutes=timeframe_minutes,
+        )
+        if strat_badge:
+            fields.append(("Strategy", strat_badge, False))
+        fields.append(("Contract", symbol, True))
         if expiry:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
             ("NIFTY Spot", f"₹{spot:,.2f}", True),
-            ("Lot Size", f"{qty} units (1 lot)", True),
+            ("Lot Size", f"{qty} units ({max(1, qty // 65)} lot)" if qty >= 65 else f"{qty} units", True),
         ])
         if entry_price is not None:
             margin = entry_price * qty
@@ -121,9 +155,15 @@ class DiscordNotifier:
             ("Trigger Time", _fmt_time(candle_time), True),
         ])
 
+        title_tag = strategy_label or strategy_name
+        title = (
+            f"🚀 [{title_tag}] Long CE Position Opened (Call Buy)"
+            if title_tag
+            else "🚀 Long CE Position Opened (Call Buy)"
+        )
         self._send(
             color=_COLOR["ce_entry"],
-            title="🚀 Long CE Position Opened (Call Buy)",
+            title=title,
             fields=fields,
         )
 
@@ -141,15 +181,26 @@ class DiscordNotifier:
         iv: float | None = None,
         delta: float | None = None,
         expiry: str | None = None,
+        strategy_id: str | None = None,
+        strategy_name: str | None = None,
+        strategy_label: str | None = None,
+        timeframe_minutes: int | None = None,
     ) -> None:
-        fields = [
-            ("Contract", symbol, True),
-        ]
+        fields: list[tuple[str, str, bool]] = []
+        strat_badge = _format_strategy_badge(
+            strategy_id=strategy_id,
+            strategy_name=strategy_name,
+            strategy_label=strategy_label,
+            timeframe_minutes=timeframe_minutes,
+        )
+        if strat_badge:
+            fields.append(("Strategy", strat_badge, False))
+        fields.append(("Contract", symbol, True))
         if expiry:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
             ("NIFTY Spot", f"₹{spot:,.2f}", True),
-            ("Lot Size", f"{qty} units (1 lot)", True),
+            ("Lot Size", f"{qty} units ({max(1, qty // 65)} lot)" if qty >= 65 else f"{qty} units", True),
         ])
         if entry_price is not None:
             margin = entry_price * qty
@@ -166,9 +217,15 @@ class DiscordNotifier:
             ("Trigger Time", _fmt_time(candle_time), True),
         ])
 
+        title_tag = strategy_label or strategy_name
+        title = (
+            f"📉 [{title_tag}] Long PE Position Opened (Put Buy)"
+            if title_tag
+            else "📉 Long PE Position Opened (Put Buy)"
+        )
         self._send(
             color=_COLOR["pe_entry"],
-            title="📉 Long PE Position Opened (Put Buy)",
+            title=title,
             fields=fields,
         )
 
@@ -181,6 +238,9 @@ class DiscordNotifier:
         candle_time: datetime,
         qty: int = 65,
         charges: dict[str, float] | None = None,
+        strategy_id: str | None = None,
+        strategy_name: str | None = None,
+        strategy_label: str | None = None,
     ) -> None:
         pnl = None
         pnl_str = "N/A"
@@ -205,14 +265,24 @@ class DiscordNotifier:
             roi_str = f"{roi:+.1f}%"
             color = _COLOR["profit"] if pnl >= 0 else _COLOR["loss"]
 
-        title = "🚪 Position Closed"
+        title_tag = strategy_label or strategy_name
+        prefix = f"[{title_tag}] " if title_tag else ""
+        title = f"🚪 {prefix}Position Closed"
         if pnl is not None:
             if pnl > 0:
-                title = f"🟢 Trade Closed: PROFIT ₹{pnl:+,.2f} ({roi_str})"
+                title = f"🟢 {prefix}Trade Closed: PROFIT ₹{pnl:+,.2f} ({roi_str})"
             else:
-                title = f"🔴 Trade Closed: LOSS ₹{pnl:+,.2f} ({roi_str})"
+                title = f"🔴 {prefix}Trade Closed: LOSS ₹{pnl:+,.2f} ({roi_str})"
 
-        fields = [
+        fields: list[tuple[str, str, bool]] = []
+        strat_badge = _format_strategy_badge(
+            strategy_id=strategy_id,
+            strategy_name=strategy_name,
+            strategy_label=strategy_label,
+        )
+        if strat_badge:
+            fields.append(("Strategy", strat_badge, False))
+        fields.extend([
             ("Contract", symbol, True),
             ("Exit Reason", reason, True),
             ("Net Trade P&L", pnl_display, True),
@@ -222,7 +292,7 @@ class DiscordNotifier:
             ("ROI on Margin", roi_str, True),
             ("Quantity", f"{qty} units", True),
             ("Exit Time", _fmt_time(candle_time), True),
-        ]
+        ])
 
         if charges:
             total_chg = round(charges.get("total", 0.0), 2)
@@ -249,20 +319,25 @@ class DiscordNotifier:
         required_margin: float,
         available_balance: float,
         qty: int,
+        strategy_label: str | None = None,
     ) -> None:
         shortfall = max(0.0, required_margin - available_balance)
+        fields: list[tuple[str, str, bool]] = []
+        if strategy_label:
+            fields.append(("Strategy", f"**{strategy_label}**", False))
+        fields.extend([
+            ("Contract", symbol, True),
+            ("Option Type", option_type, True),
+            ("Quantity", f"{qty} units", True),
+            ("Required Margin", f"₹{required_margin:,.2f}", True),
+            ("Available Cash", f"₹{available_balance:,.2f}", True),
+            ("Shortfall", f"₹{shortfall:,.2f}", True),
+            ("Action", "Deposit funds or adjust lot size in settings.yml", False),
+        ])
         self._send(
             color=_COLOR["error"],
-            title="❌ Order Aborted: Insufficient Margin",
-            fields=[
-                ("Contract", symbol, True),
-                ("Option Type", option_type, True),
-                ("Quantity", f"{qty} units", True),
-                ("Required Margin", f"₹{required_margin:,.2f}", True),
-                ("Available Cash", f"₹{available_balance:,.2f}", True),
-                ("Shortfall", f"₹{shortfall:,.2f}", True),
-                ("Action", "Deposit funds or adjust lot size in settings.yml", False),
-            ],
+            title=f"❌ [{strategy_label}] Order Aborted: Insufficient Margin" if strategy_label else "❌ Order Aborted: Insufficient Margin",
+            fields=fields,
         )
 
     def morning_briefing(
@@ -278,6 +353,7 @@ class DiscordNotifier:
         pivot: float | None = None,
         r1: float | None = None,
         s1: float | None = None,
+        active_strategies: list[str] | None = None,
     ) -> None:
         """Sends the 09:14 AM morning briefing embed right before market open."""
         cash_str = f"₹{available_cash:,.2f}" if available_cash is not None else "N/A (Simulation)"
@@ -299,10 +375,16 @@ class DiscordNotifier:
                 f"• Timeframe: **{timeframe}m Candle Builder Armed** ✅\n"
                 f"• Cutoff Time: {entry_cutoff} IST (No new entries after)\n"
                 f"• Hard EOD Exit: {eod_exit} IST sharp\n"
-                f"• Risk Rules: Max 1 Trade/Day • Trailing Supertrend Stop",
+                f"• Risk Rules: Max 1 Trade/Day per Strategy • Trailing Supertrend Stop",
                 False,
             ),
         ]
+        if active_strategies:
+            fields.append((
+                f"Active Portfolio Strategies ({len(active_strategies)})",
+                "\n".join(f"• {s}" for s in active_strategies),
+                False,
+            ))
 
         self._send(
             color=_COLOR["eod_exit"],

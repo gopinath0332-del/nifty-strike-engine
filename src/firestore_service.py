@@ -94,6 +94,11 @@ class FirestoreService:
         indicators: dict[str, Any],
         live_trade: bool,
         greeks: dict[str, Any] | None = None,
+        strategy_id: str | None = None,
+        strategy_label: str | None = None,
+        strategy_description: str | None = None,
+        timeframe_minutes: int | None = None,
+        portfolio_name: str | None = None,
     ) -> bool:
         """
         Record a newly opened trade in the 'nifty' collection.
@@ -108,7 +113,16 @@ class FirestoreService:
 
             data = {
                 "trade_id": trade_id,
+                "strategy_id": strategy_id,
                 "strategy_name": strategy_name,
+                "strategy_details": {
+                    "id": strategy_id,
+                    "name": strategy_name,
+                    "label": strategy_label or strategy_name,
+                    "description": strategy_description or "",
+                    "timeframe_minutes": timeframe_minutes,
+                    "portfolio_name": portfolio_name,
+                },
                 "symbol": symbol,
                 "option_type": option_type,
                 "strike": strike,
