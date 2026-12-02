@@ -11,7 +11,7 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
 ### Core Runtime Flow
 1. [`main.py`](main.py) loads [`config/settings.py`](config/settings.py), initializes logging, and starts [`SessionManager`](src/session_manager.py).
 2. [`SessionManager`](src/session_manager.py) checks NSE market hours/holidays ([`market_calendar.py`](src/market_calendar.py)), backfills warmup candles, and streams live ticks via Kite WebSocket.
-3. [`CandleBuilder`](src/candle_builder.py) aggregates ticks into 3-minute OHLCV candles.
+3. [`CandleBuilder`](src/candle_builder.py) aggregates ticks into 5-minute OHLCV candles.
 4. [`indicators.py`](src/indicators.py) computes Supertrend, RSI, Bollinger Bands, and Traditional Pivots (`apply_all`).
 5. [`SignalEngine`](src/signal_engine.py) evaluates entry/exit state-machine rules (max 1 trade/day, CE or PE, never both).
 6. [`StrikeSelector`](src/strike_selector.py) & [`greeks.py`](src/greeks.py) select the option contract (Black-Scholes `|Delta|` target or 1%-of-spot fallback, with Thursday expiry rollover).
@@ -35,7 +35,7 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
 | **Supertrend** | `atr_period` / `factor` / `buffer_points` | `10` / `3.0` / `0.0` |
 | **RSI** | `length` / `ce_threshold` / `pe_threshold` | `14` / `70` / `30` |
 | **Bollinger Bands** | `length` / `multiplier` | `20` / `2.0` |
-| **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `3` / `"14:45"` / `"15:20"` |
+| **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:20"` |
 | **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `true` / `250` |
 | **Sizing** | `sizing.mode` | `FIXED` |
 

@@ -45,7 +45,7 @@ from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price
 from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.strategies import BaseStrategy, build_portfolio
-from src.strike_selector import get_expiry, nearest_strike, select_strike, select_strike_by_delta_fallback
+from src.strike_selector import select_strike, select_strike_by_delta_fallback
 
 
 class _BacktestCandle:
@@ -120,10 +120,7 @@ def _run_strategy_on_df(
 
     for idx, row in eval_df.iterrows():
         candle = _BacktestCandle(row)
-        if current_trade is not None and "entry_delta" in current_trade:
-            delta = float(current_trade["entry_delta"])
-        else:
-            delta = float(strat.config.target_delta or 0.50)
+        delta = float(strat.config.target_delta or 0.50)
         approx_delta = min(0.65, max(0.45, delta * 0.85))
 
         # Check option-level SL / Stepped TSL if strategy supports it
@@ -193,15 +190,11 @@ def _run_strategy_on_df(
 
         # Entry
         elif signal.ce_entry and current_trade is None and leg_filter in ("BOTH", "CE"):
-            if is_premium_mode:
-                symbol, est_opt_price, entry_delta = _select_premium_fallback(float(row["close"]), "CE")
-            else:
-                entry_delta = float(strat.config.target_delta or 0.65)
-                symbol, est_opt_price = select_strike_by_delta_fallback(
-                    float(row["close"]),
-                    "CE",
-                    target_delta=entry_delta,
-                )
+            symbol, est_opt_price = select_strike_by_delta_fallback(
+                float(row["close"]),
+                "CE",
+                target_delta=float(strat.config.target_delta or 0.65),
+            )
             current_trade = {
                 "strategy_id": strat.strategy_id,
                 "strategy_name": strat.name,
@@ -213,7 +206,6 @@ def _run_strategy_on_df(
                 "entry_time": row["datetime"],
                 "entry_spot": float(row["close"]),
                 "entry_opt_price": float(est_opt_price),
-                "entry_delta": float(entry_delta),
                 "entry_bar_idx": int(idx),
                 "rsi": round(float(row["rsi"]), 1) if pd.notna(row.get("rsi")) else None,
                 "r1": round(float(row["r1"]), 1) if pd.notna(row.get("r1")) else None,
