@@ -1,4 +1,4 @@
-# NIFTY Options Buying Strategy (`NIFTY_OPTIONS_BUY_V9`)
+# NIFTY Options Buying Strategy#1 (`NIFTY_OPTIONS_BUY_V9`)
 
 This document describes the complete trading rules, strike selection logic, risk/exit controls, position sizing, and backtest rationale implemented in **Nifty Strike Engine**.
 
@@ -10,19 +10,19 @@ This document describes the complete trading rules, strike selection logic, risk
 | :--- | :--- | :--- |
 | **Strategy Name** | `NIFTY_OPTIONS_BUY_V9` | `config/settings.yml` |
 | **Instrument** | NIFTY 50 Index Options (`NFO` — CE / PE Buying only) | `src/strike_selector.py` |
-| **Timeframe** | **5-minute** closed candles (250-candle warmup) | `config/settings.yml` |
+| **Timeframe** | **3-minute** closed candles (250-candle warmup) | `config/settings.yml` |
 | **Trade Frequency** | **Max 1 trade per day** (CE **or** PE, never both) | `src/signal_engine.py` |
 | **Strike Selection** | **Delta-based (`\|Delta\| ≈ 0.65`)** *(configurable: `DELTA` or `PREMIUM`)* | `src/strike_selector.py` |
 | **Expiry** | Current weekly expiry; rolls to next week on expiry day | `src/strike_selector.py` |
 | **Position Sizing** | **Fixed 1 lot (`65` units)** *(optional `DYNAMIC` mode)* | `config/settings.yml` |
-| **Entry Window** | `09:20 IST` (skips opening candle) to `< 14:45 IST` | `config/settings.yml` |
-| **Hard EOD Exit** | `15:20 IST` (15:25 candle close) | `src/signal_engine.py` |
+| **Entry Window** | `09:18 IST` (skips opening candle) to `< 14:45 IST` | `config/settings.yml` |
+| **Hard EOD Exit** | `15:20 IST` | `src/signal_engine.py` |
 
 ---
 
 ## 2. Technical Indicators
 
-Calculated on each closed 5-minute NIFTY 50 spot candle (`src/indicators.py`):
+Calculated on each closed 3-minute NIFTY 50 spot candle (`src/indicators.py`):
 
 1. **Supertrend (`ATR = 10`, `Factor = 3.0`, `Buffer = 0.0`)**
    - Defines directional trend: `bull_trend` (uptrend) or `bear_trend` (downtrend).
@@ -37,10 +37,10 @@ Calculated on each closed 5-minute NIFTY 50 spot candle (`src/indicators.py`):
 
 ## 3. Entry Rules
 
-Entries are evaluated **only on closed 5-minute candles** when:
+Entries are evaluated **only on closed 3-minute candles** when:
 - No position is currently open (`position is None`)
 - `trade_today == 0` (maximum 1 trade per day)
-- Opening candle (`09:15–09:20 IST`) is skipped (`skip_first_candle: true`)
+- Opening candle (`09:15–09:18 IST`) is skipped (`skip_first_candle: true`)
 - Candle timestamp is strictly before `14:45 IST` (`entry_cutoff_time: "14:45"`)
 
 ### Call (CE) Entry — Bullish Breakout
