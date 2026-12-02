@@ -24,7 +24,7 @@ This document describes the complete trading rules, strike selection logic, risk
 
 Calculated on each closed 3-minute NIFTY 50 spot candle (`src/indicators.py`):
 
-1. **Supertrend (`ATR = 10`, `Factor = 3.0`, `Buffer = 0.0`)**
+1. **Supertrend (`ATR = 10`, `Factor = 2.0`, `Buffer = 0.0`)**
    - Defines directional trend: `bull_trend` (uptrend) or `bear_trend` (downtrend).
 2. **RSI (`Length = 14`)**
    - Momentum breakout confirmation (`> 70` for bullish momentum, `< 30` for bearish momentum).

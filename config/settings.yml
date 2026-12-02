@@ -27,7 +27,7 @@ logging:
 indicators:
   supertrend:
     atr_period: 10
-    factor: 3.0
+    factor: 2.0
     buffer_points: 0.0 # Standard TradingView default (no offset)
   rsi:
     length: 14

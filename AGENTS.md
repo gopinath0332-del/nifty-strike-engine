@@ -32,7 +32,7 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
 | **Strategy** | `strategy.name` | `NIFTY_OPTIONS_BUY_V9` |
 | **Trade** | `trade.lot_size` / `max_trades_per_day` / `product` | `65` / `1` / `"NRML"` |
 | **Strike** | `strike_selection.mode` / `target_delta` | `DELTA` / `0.65` |
-| **Supertrend** | `atr_period` / `factor` / `buffer_points` | `10` / `3.0` / `0.0` |
+| **Supertrend** | `atr_period` / `factor` / `buffer_points` | `10` / `2.0` / `0.0` |
 | **RSI** | `length` / `ce_threshold` / `pe_threshold` | `14` / `70` / `30` |
 | **Bollinger Bands** | `length` / `multiplier` | `20` / `2.0` |
 | **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `3` / `"14:45"` / `"15:20"` |
