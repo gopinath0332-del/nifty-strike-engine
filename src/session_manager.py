@@ -266,6 +266,11 @@ class SessionManager:
         except Exception as exc:
             logger.debug("Initial sizing evaluation skipped: %s", exc)
 
+        # Option token subscriptions for tick-by-tick SL / Trailing SL
+        self._option_tokens: dict[int, list[_StrategySlot]] = {}
+        self._option_exit_lock = threading.Lock()
+        self._sync_option_subscriptions(subscribe_live=False)
+
         # Multi-timeframe CandleBuilders & rolling OHLCV buffers
         unique_timeframes = sorted(
             {slot.timeframe_minutes for slot in self._slots}
@@ -898,17 +903,106 @@ class SessionManager:
         # Blocking call — runs the event loop internally
         self._ticker.connect(threaded=False)
 
+    def _resolve_option_token(self, symbol: str) -> int | None:
+        """Resolve NFO instrument_token for an option tradingsymbol."""
+        try:
+            if hasattr(self, "_strike_selector") and self._strike_selector is not None:
+                inst = self._strike_selector.get_instrument(symbol)
+                if inst and inst.get("instrument_token"):
+                    return int(inst["instrument_token"])
+        except Exception as exc:
+            logger.debug("Could not resolve instrument_token for %s: %s", symbol, exc)
+        return None
+
+    def _sync_option_subscriptions(self, subscribe_live: bool = False) -> None:
+        """
+        Keep strategy trailing-stop state and WebSocket option token subscriptions
+        synchronized with currently open positions.
+        """
+        new_map: dict[int, list[_StrategySlot]] = {}
+        for slot in self._slots:
+            om = slot.order_manager
+            strat = slot.strategy
+            tsl = getattr(strat, "trailing_stop", None)
+            if om.open_symbol is not None:
+                if tsl is not None and not tsl.is_active and om.entry_price:
+                    tsl.reset(om.entry_price)
+                if tsl is not None:
+                    tok = self._resolve_option_token(om.open_symbol)
+                    if tok is not None:
+                        new_map.setdefault(tok, []).append(slot)
+            else:
+                if tsl is not None and tsl.is_active:
+                    tsl.clear()
+
+        added = [tok for tok in new_map if tok not in self._option_tokens]
+        self._option_tokens = new_map
+
+        if subscribe_live and added and self._ticker is not None:
+            try:
+                self._ticker.subscribe(added)
+                self._ticker.set_mode(self._ticker.MODE_LTP, added)
+                logger.info("Subscribed option token(s) for tick SL/TSL: %s", added)
+            except Exception as exc:
+                logger.warning("Failed to subscribe option token(s) %s: %s", added, exc)
+
+    def _handle_option_sl_exit(
+        self,
+        slot: _StrategySlot,
+        reason: str,
+        ltp: float,
+        ts: datetime,
+    ) -> None:
+        """Execute an option-level SL / TSL exit in a background thread."""
+        with self._option_exit_lock:
+            om = slot.order_manager
+            if om.open_symbol is None:
+                return
+            logger.warning(
+                "🛑 [OPTION SL/TSL] [%s] %s triggered for %s at LTP=%.2f",
+                slot.strategy.strategy_id,
+                reason,
+                om.open_symbol,
+                ltp,
+            )
+            om.handle_exit(
+                reason=reason,
+                exit_price=ltp,
+                candle_time=ts.astimezone(IST),
+                spot=self._spot,
+            )
+            slot.strategy.on_exit_filled()
+            self._sync_option_subscriptions(subscribe_live=False)
+
     def _on_connect(self, ws, response) -> None:  # noqa: ANN001
         self._recovering_ws = False
-        logger.info("WebSocket connected. Subscribing to NIFTY 50 (token %d).", NIFTY_TOKEN)
-        self._ticker.subscribe([NIFTY_TOKEN])
+        self._sync_option_subscriptions(subscribe_live=False)
+        opt_tokens = list(self._option_tokens.keys())
+        all_tokens = [NIFTY_TOKEN] + opt_tokens
+        logger.info("WebSocket connected. Subscribing to NIFTY 50 (token %d) + %d option(s).", NIFTY_TOKEN, len(opt_tokens))
+        self._ticker.subscribe(all_tokens)
         self._ticker.set_mode(self._ticker.MODE_FULL, [NIFTY_TOKEN])
+        if opt_tokens:
+            self._ticker.set_mode(self._ticker.MODE_LTP, opt_tokens)
 
     def _on_ticks(self, ws, ticks: list[dict]) -> None:  # noqa: ANN001
         self._last_tick_time = _time.time()
         self._consecutive_stale_reconnects = 0
         for tick in ticks:
-            if tick.get("instrument_token") != NIFTY_TOKEN:
+            tok = tick.get("instrument_token")
+            if tok != NIFTY_TOKEN:
+                if tok in self._option_tokens:
+                    opt_ltp: float = tick.get("last_price", 0.0)
+                    opt_ts: datetime = tick.get("timestamp") or datetime.now(tz=timezone.utc)
+                    if opt_ltp > 0:
+                        for slot in list(self._option_tokens.get(tok, [])):
+                            should_exit, reason = slot.strategy.on_option_tick(opt_ltp)
+                            if should_exit:
+                                threading.Thread(
+                                    target=self._handle_option_sl_exit,
+                                    args=(slot, reason, opt_ltp, opt_ts),
+                                    daemon=True,
+                                ).start()
                 continue
 
             ltp: float   = tick.get("last_price", 0.0)
@@ -1088,18 +1182,22 @@ class SessionManager:
                         candle_time=candle.timestamp,
                         spot=self._spot,
                     )
+                    strat.on_exit_filled()
+                    self._sync_option_subscriptions(subscribe_live=False)
                 elif result.ce_entry:
                     om.handle_ce_entry(
                         spot=self._spot,
                         candle_time=candle.timestamp,
                         indicators=indicators,
                     )
+                    self._sync_option_subscriptions(subscribe_live=True)
                 elif result.pe_entry:
                     om.handle_pe_entry(
                         spot=self._spot,
                         candle_time=candle.timestamp,
                         indicators=indicators,
                     )
+                    self._sync_option_subscriptions(subscribe_live=True)
 
         except Exception as exc:
             logger.exception("Unhandled error in _process_closed_candle: %s", exc)

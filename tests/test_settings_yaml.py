@@ -21,11 +21,11 @@ def test_yaml_settings_parsing() -> None:
     assert data["firestore_collection"] == "nifty"
     assert data["log_level"] == "INFO"
     assert data["st_atr_period"] == 10
-    assert data["st_factor"] == 2.0
+    assert data["st_factor"] == 3.0
     assert data["rsi_length"] == 14
     assert data["bb_length"] == 20
     assert data["bb_mult"] == 2.0
-    assert data["candle_interval_minutes"] == 3
+    assert data["candle_interval_minutes"] == 5
     assert data["entry_cutoff_time"] == "14:45"
     assert data["eod_exit_time"] == "15:20"
     assert data["skip_first_candle"] is True

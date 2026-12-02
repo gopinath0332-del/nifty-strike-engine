@@ -113,9 +113,9 @@ def test_preseed_historical_candles_success(monkeypatch):
         state_manager=mock_state,
     )
 
-    # sm.__init__ calls preseed_historical_candles(count=250) and fetch_daily_pivots()
+    # sm.__init__ calls preseed_historical_candles(count=250) per unique timeframe and fetch_daily_pivots()
     assert len(sm._candle_buffer) == 250
-    assert mock_kite.historical_data.call_count == 2
+    assert mock_kite.historical_data.call_count == 1 + len(sm._candle_builders)
 
     # Check candle fields
     first_candle = sm._candle_buffer[0]
@@ -329,7 +329,7 @@ def test_startup_reconciliation_past_eod_auto_closes(monkeypatch):
     mock_notifier = MagicMock()
     mock_state = MagicMock()
 
-    def mock_rec(kite, order_manager, signal_engine, live_mode, notifier):
+    def mock_rec(kite, order_manager, signal_engine, live_mode, notifier, **kwargs):
         order_manager.restore_state(symbol="NIFTY26NOV25200CE", entry_price=260.0)
         signal_engine.restore_state(position="CE", trade_today=1)
         return {"status": "recovered_simulation_position"}

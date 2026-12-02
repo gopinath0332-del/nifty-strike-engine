@@ -181,6 +181,13 @@ def generate_report(
     df["peak"] = df["cum_pnl"].cummax()
     df["drawdown"] = df["cum_pnl"] - df["peak"]
     max_drawdown = abs(df["drawdown"].min())
+    if "fixed_equity" in df.columns and not df.empty:
+        fixed_initial_cap = float(df["fixed_equity"].iloc[0] - df["pnl"].iloc[0])
+    else:
+        fixed_initial_cap = 100000.0
+    fixed_eq_series = fixed_initial_cap + df["cum_pnl"]
+    fixed_peak_series = fixed_eq_series.cummax()
+    fixed_max_dd_pct = float(abs(((fixed_eq_series - fixed_peak_series) / fixed_peak_series * 100.0).min())) if (fixed_peak_series > 0).all() else 0.0
     if has_dynamic:
         if "capital_before" in df.columns:
             dyn_initial_cap = float(df["capital_before"].iloc[0])
@@ -493,6 +500,9 @@ def generate_report(
             s_avg_l = abs(float(s_df[s_df[kpi_col] <= 0][kpi_col].mean())) if s_losses else 0.0
             s_cum = s_df[kpi_col].cumsum()
             s_dd = float((s_cum - s_cum.cummax()).min()) if not s_cum.empty else 0.0
+            s_base_cap = dyn_initial_cap if has_dynamic else fixed_initial_cap
+            s_eq = s_base_cap + s_cum
+            s_dd_pct = float(abs(((s_eq - s_eq.cummax()) / s_eq.cummax() * 100.0).min())) if not s_eq.empty and (s_eq.cummax() > 0).all() else 0.0
             s_contrib = (s_pnl / total_port_pnl * 100) if abs(total_port_pnl) > 1e-6 else 0.0
             s_cls = "profit" if s_pnl >= 0 else "loss"
             color = strat_palette[s_idx % len(strat_palette)]
@@ -510,7 +520,7 @@ def generate_report(
                 <td><strong>{s_wr:.1f}%</strong> <span style="color:var(--text-muted);font-size:11px;">({s_wins}W/{s_losses}L)</span></td>
                 <td>{s_pf}</td>
                 <td><span class="profit">₹{s_avg_w:,.0f}</span> / <span class="loss">₹{s_avg_l:,.0f}</span></td>
-                <td class="loss">₹{abs(s_dd):,.2f}</td>
+                <td class="loss">₹{abs(s_dd):,.2f} <span style="font-size:11px; color:var(--text-muted);">({s_dd_pct:.2f}%)</span></td>
                 <td class="{s_cls}"><strong>₹{s_pnl:+,.2f}</strong></td>
                 <td><strong>{s_contrib:+.1f}%</strong></td>
             </tr>
@@ -1110,7 +1120,7 @@ def generate_report(
         <div class="card">
             <div class="card-label">Profit Factor & Drawdown</div>
             <div id="kpiPfVal" class="card-val">{profit_factor}</div>
-            <div id="kpiPfSub" class="card-sub">Max DD: <strong style="color:var(--red);">₹{(dyn_max_dd_inr if has_dynamic else max_drawdown):,.2f}</strong>{f' ({dyn_max_dd_pct:.1f}%)' if has_dynamic else ''}</div>
+            <div id="kpiPfSub" class="card-sub">Max DD: <strong style="color:var(--red);">₹{(dyn_max_dd_inr if has_dynamic else max_drawdown):,.2f} ({(dyn_max_dd_pct if has_dynamic else fixed_max_dd_pct):.2f}%)</strong></div>
         </div>
         <div class="card">
             <div class="card-label">Sharpe & Sortino</div>
@@ -1137,7 +1147,7 @@ def generate_report(
             
             <div class="panel-title" style="margin-top:20px;">
                 <span>🌊 Drawdown Underwater Profile (₹)</span>
-                <span style="font-size:12px; color:var(--red);">1-Lot Max DD: -₹{max_drawdown:,.2f}</span>
+                <span style="font-size:12px; color:var(--red);">1-Lot Max DD: -₹{max_drawdown:,.2f} (-{fixed_max_dd_pct:.2f}%)</span>
             </div>
             <canvas id="drawdownChart" height="55"></canvas>
         </div>
@@ -1491,7 +1501,8 @@ def generate_report(
             const gLoss = Math.abs(losses.reduce((s, t) => s + t.kpnl, 0));
             const pf = gLoss > 0 ? (gProf / gLoss).toFixed(2) : '∞';
 
-            let cum = 0, peak = 0, maxDd = 0;
+            const baseInitCap = {dyn_initial_cap if has_dynamic else fixed_initial_cap};
+            let cum = 0, peak = 0, maxDd = 0, eqPeak = baseInitCap, maxDdPct = 0;
             const labels = [], cumSeries = [], ddSeries = [];
             let curW = 0, curL = 0, maxW = 0, maxL = 0;
             subset.forEach(t => {{
@@ -1499,6 +1510,12 @@ def generate_report(
                 if (cum > peak) peak = cum;
                 const dd = cum - peak;
                 if (Math.abs(dd) > maxDd) maxDd = Math.abs(dd);
+                const eq = baseInitCap + cum;
+                if (eq > eqPeak) eqPeak = eq;
+                if (eqPeak > 0) {{
+                    const ddPct = Math.abs(((eq - eqPeak) / eqPeak) * 100);
+                    if (ddPct > maxDdPct) maxDdPct = ddPct;
+                }}
                 labels.push(t.date);
                 cumSeries.push(Number(cum.toFixed(2)));
                 ddSeries.push(Number(dd.toFixed(2)));
@@ -1522,7 +1539,7 @@ def generate_report(
             setTxt('kpiRrVal', `${{rr.toFixed(2)}} : 1`);
             setTxt('kpiRrSub', `Avg Win: <span class="profit">${{_fmtInr(avgWin)}}</span> | Avg Loss: <span class="loss">${{_fmtInr(avgLoss)}}</span>`);
             setTxt('kpiPfVal', `${{pf}}`);
-            setTxt('kpiPfSub', `Max DD: <strong style="color:var(--red);">${{_fmtInr(maxDd)}}</strong>`);
+            setTxt('kpiPfSub', `Max DD: <strong style="color:var(--red);">${{_fmtInr(maxDd)}} (${{maxDdPct.toFixed(2)}}%)</strong>`);
             setTxt('kpiStreakVal', `<span class="profit">${{maxW}}W</span> / <span class="loss">${{maxL}}L</span>`);
 
             // Update Equity & Drawdown Charts

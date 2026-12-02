@@ -207,6 +207,24 @@ def traditional_pivots(
 
 
 # ======================================================================
+# Williams %R
+# ======================================================================
+
+def williams_r(df: pd.DataFrame, length: int = 14) -> pd.DataFrame:
+    """
+    Append ``williams_r`` column.
+    Mirrors TradingView ``ta.wpr(length)``:
+        %R = (Highest High(n) - Close) / (Highest High(n) - Lowest Low(n)) * -100
+    Ranges from 0 (strongest/overbought) to -100 (weakest/oversold).
+    """
+    highest_high = df["high"].rolling(length).max()
+    lowest_low = df["low"].rolling(length).min()
+    denom = (highest_high - lowest_low).replace(0, np.nan)
+    df["williams_r"] = ((highest_high - df["close"]) / denom) * -100.0
+    return df
+
+
+# ======================================================================
 # Convenience: apply all indicators in one call
 # ======================================================================
 
@@ -218,12 +236,15 @@ def apply_all(
     rsi_length: int = 14,
     bb_length: int = 20,
     bb_mult: float = 2.0,
+    williams_r_length: int | None = None,
     daily_pivots: dict[str, float] | None = None,
 ) -> pd.DataFrame:
-    """Apply Supertrend, RSI, Bollinger Bands, and Pivot columns to df."""
+    """Apply Supertrend, RSI, Bollinger Bands, Pivots, and optional Williams %R to df."""
     df = supertrend(df, atr_period=st_atr_period, factor=st_factor, buffer_points=st_buffer_points)
     df = rsi(df, length=rsi_length)
     df = bollinger_bands(df, length=bb_length, mult=bb_mult)
     df = traditional_pivots(df, daily_pivots=daily_pivots)
+    if williams_r_length is not None:
+        df = williams_r(df, length=williams_r_length)
     return df
 

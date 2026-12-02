@@ -27,7 +27,7 @@ logging:
 indicators:
   supertrend:
     atr_period: 10
-    factor: 2.0
+    factor: 3.0
     buffer_points: 0.0 # Standard TradingView default (no offset)
   rsi:
     length: 14
@@ -37,11 +37,11 @@ indicators:
 
 # Session Timing (IST)
 timing:
-  candle_interval_minutes: 3
+  candle_interval_minutes: 5
   entry_cutoff_time: "14:45" # No new entries after 14:45 IST
-  eod_exit_time: "15:20" # Hard force-close all positions at 15:20 IST
+  eod_exit_time: "15:20" # Hard force-close all positions at 15:20 IST (15:25 candle close)
   enforce_market_hours: true # Bypass WebSocket on weekends and outside 09:14-15:30 IST
-  skip_first_candle: true # Skip entry on opening candle of the day (09:15-09:18) to avoid gap traps
+  skip_first_candle: true # Skip entry on opening candle of the day (09:15-09:20) to avoid gap traps
   warmup_candles: 250 # Number of historical candles pre-seeded on startup for indicator convergence
   # Market Holidays: Built-in calendar covers official NSE holidays (2024-2027).
   # You can specify custom holiday additions or overrides below:
@@ -68,14 +68,36 @@ portfolio:
     - id: "strategy_1"
       name: "NIFTY_OPTIONS_BUY_V9"
       label: "Strategy #1 — Base CE/PE Breakout"
-      description: "3m Supertrend + RSI + Bollinger Bands + Pivot R1/S1 breakout"
+      description: "5m Supertrend + RSI + Bollinger Bands + Pivot R1/S1 breakout"
       enabled: true # Set to false to disable this strategy in live & backtest
-      timeframe_minutes: 3
+      timeframe_minutes: 5
       max_trades_per_day: 1
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
       eod_exit_time: "15:20"
       skip_first_candle: true
+    - id: "strategy_2"
+      name: "WILLIAMS_R_CE_V1"
+      label: "Strategy #2 — Williams %R CE Breakout"
+      description: "3m CE-only Supertrend(10,2) + RSI + BB(15,3) + Pivot R1 + Williams %R(14) > -30 with -13% SL & 15%/10% TSL"
+      enabled: true
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:10"
+      skip_first_candle: true
+      params:
+        st_atr_period: 10
+        st_factor: 2.0
+        bb_length: 15
+        bb_mult: 3.0
+        williams_r_length: 14
+        williams_r_threshold: -30.0
+        initial_sl_pct: 0.13
+        tsl_trigger_pct: 0.15
+        tsl_move_pct: 0.10
 
 

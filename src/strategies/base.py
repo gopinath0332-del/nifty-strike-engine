@@ -96,3 +96,10 @@ class BaseStrategy(ABC):
         last_reset_date: date | None = None,
     ) -> None:
         """Restore persisted state on startup/reconciliation."""
+
+    def on_option_tick(self, ltp: float) -> tuple[bool, str]:
+        """
+        Evaluate option-level stop-loss / trailing stop-loss on a live option LTP tick.
+        Returns ``(should_exit, reason)``. Default is a no-op ``(False, "")``.
+        """
+        return False, ""

@@ -1,0 +1,201 @@
+"""
+tests/test_williams_r_strategy.py
+================================
+Unit tests for Williams %R indicator, SteppedTrailingStop,
+and Strategy #2 (WILLIAMS_R_CE_V1).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import zoneinfo
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from config.settings import StrategyConfig, _load_yaml_settings
+from src.candle_builder import Candle
+from src.indicators import apply_all, williams_r
+from src.strategies import SteppedTrailingStop, WilliamsRCEStrategy, create_strategy
+
+IST = zoneinfo.ZoneInfo("Asia/Kolkata")
+
+
+def _make_candle(hour: int, minute: int, close: float, day: int = 10) -> Candle:
+    dt = datetime(2026, 3, day, hour, minute, tzinfo=IST)
+    return Candle(
+        timestamp=dt.astimezone(timezone.utc),
+        open=close - 5,
+        high=close + 5,
+        low=close - 10,
+        close=close,
+        volume=1000,
+    )
+
+
+def _make_strategy(**param_overrides) -> WilliamsRCEStrategy:
+    cfg = StrategyConfig(
+        id="strategy_2",
+        name="WILLIAMS_R_CE_V1",
+        enabled=True,
+        timeframe_minutes=3,
+        max_trades_per_day=1,
+        strike_selection_mode="DELTA",
+        target_delta=0.65,
+        entry_cutoff_time="14:45",
+        eod_exit_time="15:10",
+        skip_first_candle=True,
+        params={
+            "bb_length": 15,
+            "bb_mult": 3.0,
+            "williams_r_length": 14,
+            "williams_r_threshold": -30.0,
+            "initial_sl_pct": 0.13,
+            "tsl_trigger_pct": 0.15,
+            "tsl_move_pct": 0.10,
+            **param_overrides,
+        },
+    )
+    return WilliamsRCEStrategy(config=cfg)
+
+
+def test_williams_r_formula_and_bounds() -> None:
+    df = pd.DataFrame({
+        "open": [100 + i for i in range(20)],
+        "high": [105 + i for i in range(20)],
+        "low": [95 + i for i in range(20)],
+        "close": [104 + i for i in range(20)],
+        "volume": [1000] * 20,
+    })
+    out = williams_r(df.copy(), length=14)
+    valid = out["williams_r"].dropna()
+    assert len(valid) == 7
+    assert (valid <= 0.0).all()
+    assert (valid >= -100.0).all()
+
+    # Last bar: HH(14) = 105+19 = 124, LL(14) = 95+6 = 101, Close = 123
+    expected = ((124.0 - 123.0) / (124.0 - 101.0)) * -100.0
+    assert out["williams_r"].iloc[-1] == pytest.approx(expected, rel=1e-6)
+
+
+def test_stepped_trailing_stop_initial_and_ratchet() -> None:
+    tsl = SteppedTrailingStop(initial_sl_pct=0.13, step_trigger_pct=0.15, step_move_pct=0.10)
+    tsl.reset(100.0)
+    assert tsl.sl_price == pytest.approx(87.0)
+
+    # Not hit above 87
+    hit, _ = tsl.update_and_check(90.0)
+    assert not hit
+
+    # +15% -> SL moves +10% (87 -> 97)
+    hit, _ = tsl.update_and_check(115.0)
+    assert not hit
+    assert tsl.current_step == 1
+    assert tsl.sl_price == pytest.approx(97.0)
+
+    # +30% -> SL moves +10% (97 -> 107)
+    hit, _ = tsl.update_and_check(130.0)
+    assert not hit
+    assert tsl.current_step == 2
+    assert tsl.sl_price == pytest.approx(107.0)
+
+    # +45% -> SL moves +10% (107 -> 117)
+    hit, _ = tsl.update_and_check(145.0)
+    assert not hit
+    assert tsl.current_step == 3
+    assert tsl.sl_price == pytest.approx(117.0)
+
+    # Dip to 120 does not move SL backward or trigger
+    hit, _ = tsl.update_and_check(120.0)
+    assert not hit
+    assert tsl.sl_price == pytest.approx(117.0)
+
+    # Breach 117 triggers Trailing SL
+    hit, reason = tsl.update_and_check(117.0)
+    assert hit
+    assert "Trailing SL" in reason
+
+
+def test_stepped_trailing_stop_initial_sl_trigger() -> None:
+    tsl = SteppedTrailingStop(initial_sl_pct=0.13, step_trigger_pct=0.15, step_move_pct=0.10)
+    tsl.reset(200.0)
+    hit, reason = tsl.update_and_check(174.0)
+    assert hit
+    assert "Stop Loss (-13%)" == reason
+
+
+def test_williams_r_ce_entry_and_pe_suppression() -> None:
+    strat = _make_strategy()
+    base_ind = {
+        "bull_trend": True,
+        "bear_trend": False,
+        "rsi": 74.0,
+        "upper_bb": 24100.0,
+        "lower_bb": 23900.0,
+        "r1": 24050.0,
+        "s1": 23850.0,
+        "williams_r": -35.0,  # Below -30 -> should block CE
+    }
+
+    # Blocked when Williams %R <= -30
+    res_blocked = strat.evaluate(_make_candle(10, 0, 24150.0), base_ind)
+    assert not res_blocked.ce_entry
+    assert not res_blocked.pe_entry
+
+    # Fires when Williams %R > -30
+    good_ind = {**base_ind, "williams_r": -20.0}
+    res_ok = strat.evaluate(_make_candle(10, 3, 24150.0), good_ind)
+    assert res_ok.ce_entry
+    assert not res_ok.pe_entry
+
+    # PE conditions never trigger PE entry
+    strat2 = _make_strategy()
+    bear_ind = {
+        "bull_trend": False,
+        "bear_trend": True,
+        "rsi": 22.0,
+        "upper_bb": 24100.0,
+        "lower_bb": 23900.0,
+        "r1": 24050.0,
+        "s1": 23850.0,
+        "williams_r": -90.0,
+    }
+    res_pe = strat2.evaluate(_make_candle(10, 6, 23800.0), bear_ind)
+    assert not res_pe.pe_entry
+    assert not res_pe.ce_entry
+
+
+def test_williams_r_ce_eod_exit_at_1510() -> None:
+    strat = _make_strategy()
+    strat.on_entry_filled("CE", entry_price=150.0)
+    ind = {
+        "bull_trend": True,
+        "bear_trend": False,
+        "rsi": 65.0,
+        "upper_bb": 24100.0,
+        "lower_bb": 23900.0,
+        "r1": 24050.0,
+        "s1": 23850.0,
+        "williams_r": -20.0,
+    }
+    res = strat.evaluate(_make_candle(15, 10, 24120.0), ind)
+    assert res.exit_ce
+    assert res.exit_reason == "EOD 15:10 Exit"
+
+
+def test_strategy_2_registry_and_settings_yaml() -> None:
+    data = _load_yaml_settings("config/settings.yml")
+    strategies = data.get("portfolio_strategies", [])
+    s2 = [s for s in strategies if s.get("id") == "strategy_2"]
+    assert len(s2) == 1
+    assert s2[0]["name"] == "WILLIAMS_R_CE_V1"
+    assert s2[0]["enabled"] is True
+    assert s2[0]["timeframe_minutes"] == 3
+    assert s2[0]["params"]["st_factor"] == 2.0
+    assert s2[0]["target_delta"] == 0.65
+    assert s2[0]["eod_exit_time"] == "15:10"
+
+    cfg = StrategyConfig(**s2[0])
+    strat = create_strategy(cfg)
+    assert isinstance(strat, WilliamsRCEStrategy)

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from src.strategies.base import BaseStrategy
 from src.strategies.base_v9 import BaseV9Strategy
+from src.strategies.williams_r_ce import WilliamsRCEStrategy
 
 if TYPE_CHECKING:
     from config.settings import Settings, StrategyConfig
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 _STRATEGY_REGISTRY: dict[str, type[BaseStrategy]] = {
     "strategy_1": BaseV9Strategy,
     "NIFTY_OPTIONS_BUY_V9": BaseV9Strategy,
+    "strategy_2": WilliamsRCEStrategy,
+    "WILLIAMS_R_CE_V1": WilliamsRCEStrategy,
 }
 
 
