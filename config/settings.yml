@@ -37,11 +37,11 @@ indicators:
 
 # Session Timing (IST)
 timing:
-  candle_interval_minutes: 5
+  candle_interval_minutes: 3
   entry_cutoff_time: "14:45" # No new entries after 14:45 IST
-  eod_exit_time: "15:00" # Hard force-close all positions at 15:00 IST
+  eod_exit_time: "15:20" # Hard force-close all positions at 15:20 IST
   enforce_market_hours: true # Bypass WebSocket on weekends and outside 09:14-15:30 IST
-  skip_first_candle: false # Skip entry on opening candle of the day (09:15-09:20) to avoid gap traps
+  skip_first_candle: true # Skip entry on opening candle of the day (09:15-09:18) to avoid gap traps
   warmup_candles: 250 # Number of historical candles pre-seeded on startup for indicator convergence
   # Market Holidays: Built-in calendar covers official NSE holidays (2024-2027).
   # You can specify custom holiday additions or overrides below:
@@ -68,9 +68,9 @@ portfolio:
     - id: "strategy_1"
       name: "NIFTY_OPTIONS_BUY_V9"
       label: "Strategy #1 — Base CE/PE Breakout"
-      description: "5m Supertrend + RSI + Bollinger Bands + Pivot R1/S1 breakout"
+      description: "3m Supertrend + RSI + Bollinger Bands + Pivot R1/S1 breakout"
       enabled: true # Set to false to disable this strategy in live & backtest
-      timeframe_minutes: 5
+      timeframe_minutes: 3
       max_trades_per_day: 1
       strike_selection_mode: "DELTA"
       target_delta: 0.65
