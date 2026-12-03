@@ -41,10 +41,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from config.settings import get_settings
 from scripts.generate_html_report import generate_report
+from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price
 from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.strategies import BaseStrategy, build_portfolio
-from src.strike_selector import select_strike, select_strike_by_delta_fallback
+from src.strike_selector import get_expiry, nearest_strike, select_strike, select_strike_by_delta_fallback
 
 
 class _BacktestCandle:
@@ -81,6 +82,31 @@ def _resample_ohlcv(df: pd.DataFrame, target_minutes: int) -> pd.DataFrame:
     return res
 
 
+def _select_premium_fallback(spot: float, option_type: str, iv: float = 0.14) -> tuple[str, float, float]:
+    """Select strike closest to 1% of spot using Black-Scholes (~4 DTE), returning (symbol, est_prem, abs_delta)."""
+    is_call = option_type.upper() == "CE"
+    atm = nearest_strike(spot)
+    T = 4.0 / 365.25
+    target_prem = spot * 0.01
+    best_strike = atm
+    best_diff = float("inf")
+    best_prem = target_prem
+    best_delta = 0.50
+
+    for offset in range(-1500, 1550, 50):
+        k = atm + offset
+        prem = bs_price(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, is_call)
+        diff = abs(prem - target_prem)
+        if diff < best_diff:
+            best_diff = diff
+            best_strike = k
+            best_prem = prem
+            best_delta = abs(bs_delta(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, is_call))
+
+    expiry = get_expiry(roll_if_today=True)
+    return f"NIFTY{expiry}{best_strike}{option_type.upper()}", round(max(0.05, best_prem), 2), best_delta
+
+
 def _run_strategy_on_df(
     strat: BaseStrategy,
     eval_df: pd.DataFrame,
@@ -90,10 +116,14 @@ def _run_strategy_on_df(
     """Simulate a single strategy over ``eval_df`` and return its trade records."""
     trades: list[dict[str, Any]] = []
     current_trade: dict[str, Any] | None = None
+    is_premium_mode = str(getattr(strat.config, "strike_selection_mode", "DELTA")).strip().upper() == "PREMIUM"
 
     for idx, row in eval_df.iterrows():
         candle = _BacktestCandle(row)
-        delta = float(strat.config.target_delta or 0.50)
+        if current_trade is not None and "entry_delta" in current_trade:
+            delta = float(current_trade["entry_delta"])
+        else:
+            delta = float(strat.config.target_delta or 0.50)
         approx_delta = min(0.65, max(0.45, delta * 0.85))
 
         # Check option-level SL / Stepped TSL if strategy supports it
@@ -163,11 +193,15 @@ def _run_strategy_on_df(
 
         # Entry
         elif signal.ce_entry and current_trade is None and leg_filter in ("BOTH", "CE"):
-            symbol, est_opt_price = select_strike_by_delta_fallback(
-                float(row["close"]),
-                "CE",
-                target_delta=float(strat.config.target_delta or 0.65),
-            )
+            if is_premium_mode:
+                symbol, est_opt_price, entry_delta = _select_premium_fallback(float(row["close"]), "CE")
+            else:
+                entry_delta = float(strat.config.target_delta or 0.65)
+                symbol, est_opt_price = select_strike_by_delta_fallback(
+                    float(row["close"]),
+                    "CE",
+                    target_delta=entry_delta,
+                )
             current_trade = {
                 "strategy_id": strat.strategy_id,
                 "strategy_name": strat.name,
@@ -179,6 +213,7 @@ def _run_strategy_on_df(
                 "entry_time": row["datetime"],
                 "entry_spot": float(row["close"]),
                 "entry_opt_price": float(est_opt_price),
+                "entry_delta": float(entry_delta),
                 "entry_bar_idx": int(idx),
                 "rsi": round(float(row["rsi"]), 1) if pd.notna(row.get("rsi")) else None,
                 "r1": round(float(row["r1"]), 1) if pd.notna(row.get("r1")) else None,
@@ -190,7 +225,12 @@ def _run_strategy_on_df(
                 strat.on_entry_filled("CE")
 
         elif signal.pe_entry and current_trade is None and leg_filter in ("BOTH", "PE"):
-            symbol = select_strike(float(row["close"]), "PE")
+            if is_premium_mode:
+                symbol, est_opt_price, entry_delta = _select_premium_fallback(float(row["close"]), "PE")
+            else:
+                entry_delta = float(strat.config.target_delta or 0.65)
+                symbol = select_strike(float(row["close"]), "PE")
+                est_opt_price = None
             current_trade = {
                 "strategy_id": strat.strategy_id,
                 "strategy_name": strat.name,
@@ -201,11 +241,14 @@ def _run_strategy_on_df(
                 "symbol": symbol,
                 "entry_time": row["datetime"],
                 "entry_spot": float(row["close"]),
+                "entry_delta": float(entry_delta),
                 "entry_bar_idx": int(idx),
                 "rsi": round(float(row["rsi"]), 1) if pd.notna(row.get("rsi")) else None,
                 "s1": round(float(row["s1"]), 1) if pd.notna(row.get("s1")) else None,
                 "lower_bb": round(float(row["bb_lower"]), 1) if pd.notna(row.get("bb_lower")) else None,
             }
+            if est_opt_price is not None:
+                current_trade["entry_opt_price"] = float(est_opt_price)
             strat.on_entry_filled("PE")
 
     return trades
