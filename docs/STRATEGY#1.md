@@ -40,7 +40,7 @@ Calculated on each closed 5-minute NIFTY 50 spot candle (`src/indicators.py`):
 Entries are evaluated **only on closed 5-minute candles** when:
 - No position is currently open (`position is None`)
 - `trade_today == 0` (maximum 1 trade per day)
-- Opening candle (`09:15–09:20 IST`) is skipped (`skip_first_candle: true`)
+- Opening candle (`09:15–09:20 IST`) is evaluated normally (`skip_first_candle: false`)
 - Candle timestamp is strictly before `14:45 IST` (`entry_cutoff_time: "14:45"`)
 
 ### Call (CE) Entry — Bullish Breakout
