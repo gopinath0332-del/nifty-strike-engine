@@ -16,7 +16,7 @@ This document describes the complete trading rules, strike selection logic, risk
 | **Expiry** | Current weekly expiry; rolls to next week on expiry day | `src/strike_selector.py` |
 | **Position Sizing** | **Fixed 1 lot (`65` units)** *(optional `DYNAMIC` mode)* | `config/settings.yml` |
 | **Entry Window** | `09:20 IST` (skips opening candle) to `< 14:45 IST` | `config/settings.yml` |
-| **Hard EOD Exit** | `15:20 IST` (15:25 candle close) | `src/signal_engine.py` |
+| **Hard EOD Exit** | `15:00 IST` | `src/signal_engine.py` |
 
 ---
 
@@ -90,7 +90,7 @@ An open position is closed immediately when either condition triggers (`src/sign
    - **CE held** and `bear_trend == True` → Exit (`"ST Flip Exit"`)
    - **PE held** and `bull_trend == True` → Exit (`"ST Flip Exit"`)
 2. **Hard EOD Exit:**
-   - Time `>= 15:20 IST` → Force-close any open position.
+   - Time `>= 15:00 IST` → Force-close any open position.
 
 ---
 
