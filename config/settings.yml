@@ -102,9 +102,9 @@ portfolio:
     - id: "strategy_3"
       name: "ADVANCED_PE_V1"
       label: "Strategy #3 — Advanced PE-Only"
-      description: "3m PE-only Supertrend(10,3) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
+      description: "5m PE-only Supertrend(10,3) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
       enabled: false
-      timeframe_minutes: 3
+      timeframe_minutes: 5
       max_trades_per_day: 1
       strike_selection_mode: "DELTA"
       target_delta: 0.65

@@ -48,7 +48,7 @@ def _make_strategy(**param_overrides) -> AdvancedPEStrategy:
         name="ADVANCED_PE_V1",
         label="Strategy #3 — Advanced PE-Only",
         enabled=True,
-        timeframe_minutes=3,
+        timeframe_minutes=5,
         max_trades_per_day=1,
         strike_selection_mode="DELTA",
         target_delta=0.65,
@@ -160,7 +160,7 @@ def test_strategy_3_registry_and_yaml_disabled_by_default() -> None:
     s3_cfg = next(s for s in data["portfolio_strategies"] if s["id"] == "strategy_3")
     assert s3_cfg["name"] == "ADVANCED_PE_V1"
     assert s3_cfg["enabled"] is False
-    assert s3_cfg["timeframe_minutes"] == 3
+    assert s3_cfg["timeframe_minutes"] == 5
     assert s3_cfg["eod_exit_time"] == "15:20"
     assert s3_cfg["params"]["warmup_candles"] == 300
 

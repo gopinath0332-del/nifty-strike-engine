@@ -2,7 +2,7 @@
 
 This document describes the complete trading rules, indicator parameters, strike selection, risk/exit controls, and portfolio integration plan for **Strategy #3 — Advanced PE-Only Strategy** in **Nifty Strike Engine**.
 
-> **Status:** Approved (`eod_exit_time: "15:20"`, `warmup_candles: 300`, NIFTY 50 Spot 3m candles, `RSI(20) > 45` + Hard EOD exit, `enabled: false` initially).
+> **Status:** Approved (`timeframe_minutes: 5`, `eod_exit_time: "15:20"`, `warmup_candles: 300`, NIFTY 50 Spot 5m candles, `RSI(20) > 45` + Hard EOD exit, `enabled: false` initially).
 
 ---
 
@@ -13,19 +13,19 @@ This document describes the complete trading rules, indicator parameters, strike
 | **Strategy ID** | `strategy_3` | `config/settings.yml` (`portfolio.strategies`) |
 | **Strategy Name** | `ADVANCED_PE_V1` | `config/settings.yml` |
 | **Instrument** | NIFTY 50 Index Options (`NFO` — **PE Buying only**, no CE) | `src/strike_selector.py` |
-| **Timeframe** | **3-minute** closed NIFTY 50 Spot candles (`300`-candle warmup for EMA 200) | `config/settings.yml` |
+| **Timeframe** | **5-minute** closed NIFTY 50 Spot candles (`300`-candle warmup for EMA 200) | `config/settings.yml` |
 | **Trade Frequency** | **Max 1 trade per day** (PE only, no re-entry / no re-execute) | Strategy #3 engine |
 | **Strike Selection** | **Delta-based (`\|Delta\| ≈ 0.65`)** | `src/strike_selector.py` |
 | **Expiry** | Current weekly expiry; rolls to next week on expiry day | `src/strike_selector.py` |
 | **Position Sizing** | **Global `sizing` settings** (shared `PositionSizer` pool) | `config/settings.yml` (`sizing`) |
-| **Entry Window** | `09:18 IST` (skipping opening candle `09:15–09:18`) to `< 14:45 IST` | `config/settings.yml` |
+| **Entry Window** | `09:20 IST` (skipping opening candle `09:15–09:20`) to `< 14:45 IST` | `config/settings.yml` |
 | **Hard EOD Exit** | `15:20 IST` | `config/settings.yml` |
 
 ---
 
 ## 2. Technical Indicators
 
-Calculated on each closed 3-minute NIFTY 50 candle (`src/indicators.py`):
+Calculated on each closed 5-minute NIFTY 50 candle (`src/indicators.py`):
 
 1. **Supertrend (`ATR = 10`, `Factor = 3.0`, `Buffer = 0.0`)**
    - Bearish trend confirmation (`close < st` / `bear_trend == True`).
@@ -59,10 +59,10 @@ Calculated on each closed 3-minute NIFTY 50 candle (`src/indicators.py`):
 
 ## 3. Entry Rules
 
-Entries are evaluated **only on closed 3-minute candles** when all session guards pass:
+Entries are evaluated **only on closed 5-minute candles** when all session guards pass:
 - No position is currently open (`position is None`)
 - `trade_today == 0` (maximum 1 trade per day)
-- Opening candle (`09:15–09:18 IST`) is skipped (`skip_first_candle: true`)
+- Opening candle (`09:15–09:20 IST`) is skipped (`skip_first_candle: true`)
 - Candle timestamp is strictly before `14:45 IST` (`entry_cutoff_time: "14:45"`)
 
 ### Put (PE) Entry — Bearish Breakdown
@@ -93,7 +93,7 @@ AND close < bb_lower(length=20, mult=2.0)
 An open PE position is closed immediately when **either** of the following conditions triggers (whichever occurs first):
 
 1. **RSI Mean-Reversion Exit:**
-   - On a closed 3-minute candle, `rsi(length=20) > 45` → Exit (`"RSI > 45 Exit"`).
+   - On a closed 5-minute candle, `rsi(length=20) > 45` → Exit (`"RSI > 45 Exit"`).
 2. **Hard EOD Exit:**
    - Time `>= 15:20 IST` (`eod_exit_time: "15:20"`) → Force-close any open position.
 
@@ -120,7 +120,7 @@ An open PE position is closed immediately when **either** of the following condi
 
 ## 7. Approved Decisions
 
-1. **Data Source:** NIFTY 50 Spot 3-minute candles (same as Strategies #1 and #2).
+1. **Data Source:** NIFTY 50 Spot 5-minute candles (same as Strategy #1).
 2. **Session Timing:** `entry_cutoff_time: "14:45"`, `eod_exit_time: "15:20"`, `skip_first_candle: true`.
 3. **Warmup Candles:** `300` candles for `EMA(200)` convergence.
 4. **Exit Rules:** Strictly `RSI(20) > 45` or Hard EOD Exit (`15:20 IST`).
