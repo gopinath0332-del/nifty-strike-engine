@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Callable
 
+from src.strategies.advanced_pe import AdvancedPEStrategy
 from src.strategies.base import BaseStrategy
 from src.strategies.base_v9 import BaseV9Strategy
 from src.strategies.williams_r_ce import WilliamsRCEStrategy
@@ -23,6 +24,8 @@ _STRATEGY_REGISTRY: dict[str, type[BaseStrategy]] = {
     "NIFTY_OPTIONS_BUY_V9": BaseV9Strategy,
     "strategy_2": WilliamsRCEStrategy,
     "WILLIAMS_R_CE_V1": WilliamsRCEStrategy,
+    "strategy_3": AdvancedPEStrategy,
+    "ADVANCED_PE_V1": AdvancedPEStrategy,
 }
 
 

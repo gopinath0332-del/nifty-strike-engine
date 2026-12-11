@@ -99,5 +99,32 @@ portfolio:
         initial_sl_pct: 0.13
         tsl_trigger_pct: 0.15
         tsl_move_pct: 0.10
+    - id: "strategy_3"
+      name: "ADVANCED_PE_V1"
+      label: "Strategy #3 — Advanced PE-Only"
+      description: "3m PE-only Supertrend(10,2) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
+      enabled: false
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        warmup_candles: 300
+        st_atr_period: 10
+        st_factor: 2.0
+        ema_length: 200
+        rsi_length: 20
+        rsi_entry_threshold: 30.0
+        rsi_exit_threshold: 45.0
+        cci_length: 20
+        cci_threshold: -200.0
+        williams_r_length: 14
+        williams_r_threshold: -85.0
+        cpr_narrow_threshold: 0.2
+        bb_length: 20
+        bb_mult: 2.0
 
 

@@ -308,7 +308,7 @@ class SessionManager:
         )
         if should_warmup_on_init:
             self.fetch_daily_pivots()
-            preseed_cnt = getattr(settings, "warmup_candles", 250)
+            preseed_cnt = self._effective_warmup_candles(settings)
             self.preseed_historical_candles(count=preseed_cnt)
         else:
             logger.info(
@@ -407,7 +407,7 @@ class SessionManager:
         if not self._daily_pivots:
             self.fetch_daily_pivots()
         if len(self._candle_buffer) < MIN_CANDLES:
-            preseed_cnt = getattr(self._s, "warmup_candles", 250)
+            preseed_cnt = self._effective_warmup_candles(self._s)
             self.preseed_historical_candles(count=preseed_cnt)
         self._intentional_stop = False
         self._recovering_ws = False
@@ -466,6 +466,14 @@ class SessionManager:
             logger.debug("Could not compute daily pivots from Kite daily data: %s", exc)
 
         return self._daily_pivots
+
+    def _effective_warmup_candles(self, settings: Settings) -> int:
+        base = int(getattr(settings, "warmup_candles", 250))
+        strat_max = max(
+            (int((s.config.params or {}).get("warmup_candles", 0)) for s in self._strategies),
+            default=0,
+        )
+        return max(base, strat_max)
 
     def preseed_historical_candles(self, count: int = 250) -> int:
         """
