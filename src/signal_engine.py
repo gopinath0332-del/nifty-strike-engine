@@ -211,7 +211,7 @@ class SignalEngine:
                 result.exit_ce    = True
             else:
                 result.exit_pe    = True
-            result.exit_reason = "EOD 15:00 Exit"
+            result.exit_reason = f"EOD {self.eod_exit.strftime('%H:%M')} Exit"
             logger.info("EOD exit triggered at %s", candle_time)
             return result
 
