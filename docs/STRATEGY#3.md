@@ -27,7 +27,7 @@ This document describes the complete trading rules, indicator parameters, strike
 
 Calculated on each closed 3-minute NIFTY 50 candle (`src/indicators.py`):
 
-1. **Supertrend (`ATR = 10`, `Factor = 2.0`, `Buffer = 0.0`)**
+1. **Supertrend (`ATR = 10`, `Factor = 3.0`, `Buffer = 0.0`)**
    - Bearish trend confirmation (`close < st` / `bear_trend == True`).
 2. **Exponential Moving Average (`EMA`, `Length = 200`)**
    - Long-term intraday trend filter (`close < ema_200`).
@@ -68,7 +68,7 @@ Entries are evaluated **only on closed 3-minute candles** when all session guard
 ### Put (PE) Entry — Bearish Breakdown
 All **eight** conditions must hold simultaneously (`AND`):
 ```text
-close < st  (bear_trend == True, Supertrend 10, 2.0)
+close < st  (bear_trend == True, Supertrend 10, 3.0)
 AND close < ema(length=200)
 AND rsi(length=20) < 30
 AND cci(length=20) < -200

@@ -102,7 +102,7 @@ portfolio:
     - id: "strategy_3"
       name: "ADVANCED_PE_V1"
       label: "Strategy #3 — Advanced PE-Only"
-      description: "3m PE-only Supertrend(10,2) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
+      description: "3m PE-only Supertrend(10,3) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
       enabled: false
       timeframe_minutes: 3
       max_trades_per_day: 1
@@ -114,7 +114,7 @@ portfolio:
       params:
         warmup_candles: 300
         st_atr_period: 10
-        st_factor: 2.0
+        st_factor: 3.0
         ema_length: 200
         rsi_length: 20
         rsi_entry_threshold: 30.0
