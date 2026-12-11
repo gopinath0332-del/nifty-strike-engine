@@ -192,7 +192,7 @@ def test_strategy_2_registry_and_settings_yaml() -> None:
     assert s2[0]["name"] == "WILLIAMS_R_CE_V1"
     assert s2[0]["enabled"] is True
     assert s2[0]["timeframe_minutes"] == 3
-    assert s2[0]["params"]["st_factor"] == 2.0
+    assert s2[0]["params"]["st_factor"] == 3.0
     assert s2[0]["target_delta"] == 0.65
     assert s2[0]["eod_exit_time"] == "15:10"
 

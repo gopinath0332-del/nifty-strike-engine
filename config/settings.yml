@@ -80,7 +80,7 @@ portfolio:
     - id: "strategy_2"
       name: "WILLIAMS_R_CE_V1"
       label: "Strategy #2 — Williams %R CE Breakout"
-      description: "3m CE-only Supertrend(10,2) + RSI + BB(15,3) + Pivot R1 + Williams %R(14) > -30 with -13% SL & 15%/10% TSL"
+      description: "3m CE-only Supertrend(10,3) + RSI + BB(15,3) + Pivot R1 + Williams %R(14) > -30 with -13% SL & 15%/10% TSL"
       enabled: true
       timeframe_minutes: 3
       max_trades_per_day: 1
@@ -91,7 +91,7 @@ portfolio:
       skip_first_candle: true
       params:
         st_atr_period: 10
-        st_factor: 2.0
+        st_factor: 3.0
         bb_length: 15
         bb_mult: 3.0
         williams_r_length: 14
