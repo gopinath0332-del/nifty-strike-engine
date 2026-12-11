@@ -18,7 +18,7 @@ Built with **Python**, **Zerodha Kite Connect**, and designed to run headlessly 
 | **Lot Size** | Fixed **65 units** (1 contract) |
 | **Strike Selection** | ATM ± 1% of NIFTY spot price, rounded to nearest 50 |
 | **Trailing Stop-Loss** | Supertrend flip (bear flip exits CE, bull flip exits PE) |
-| **Hard EOD Exit** | **15:00 IST** (all open positions force-closed) |
+| **Hard EOD Exit** | **15:20 IST** (all open positions force-closed) |
 | **Entry Cutoff** | **14:45 IST** (no new entries after this time) |
 | **Alerts** | Rich Discord webhook embeds for every event |
 
