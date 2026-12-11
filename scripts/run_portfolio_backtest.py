@@ -226,8 +226,11 @@ def _run_strategy_on_df(
                 symbol, est_opt_price, entry_delta = _select_premium_fallback(float(row["close"]), "PE")
             else:
                 entry_delta = float(strat.config.target_delta or 0.65)
-                symbol = select_strike(float(row["close"]), "PE")
-                est_opt_price = None
+                symbol, est_opt_price = select_strike_by_delta_fallback(
+                    float(row["close"]),
+                    "PE",
+                    target_delta=entry_delta,
+                )
             current_trade = {
                 "strategy_id": strat.strategy_id,
                 "strategy_name": strat.name,
@@ -238,15 +241,17 @@ def _run_strategy_on_df(
                 "symbol": symbol,
                 "entry_time": row["datetime"],
                 "entry_spot": float(row["close"]),
+                "entry_opt_price": float(est_opt_price),
                 "entry_delta": float(entry_delta),
                 "entry_bar_idx": int(idx),
                 "rsi": round(float(row["rsi"]), 1) if pd.notna(row.get("rsi")) else None,
                 "s1": round(float(row["s1"]), 1) if pd.notna(row.get("s1")) else None,
                 "lower_bb": round(float(row["bb_lower"]), 1) if pd.notna(row.get("bb_lower")) else None,
             }
-            if est_opt_price is not None:
-                current_trade["entry_opt_price"] = float(est_opt_price)
-            strat.on_entry_filled("PE")
+            if getattr(strat, "trailing_stop", None) is not None:
+                strat.on_entry_filled("PE", entry_price=float(est_opt_price))
+            else:
+                strat.on_entry_filled("PE")
 
     return trades
 

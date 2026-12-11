@@ -42,4 +42,4 @@ data/
 .coverage
 htmlcov/
 *.csv
-
+.DS_Store
