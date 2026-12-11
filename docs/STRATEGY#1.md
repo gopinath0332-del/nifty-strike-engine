@@ -16,7 +16,7 @@ This document describes the complete trading rules, strike selection logic, risk
 | **Expiry** | Current weekly expiry; rolls to next week on expiry day | `src/strike_selector.py` |
 | **Position Sizing** | **Fixed 1 lot (`65` units)** *(optional `DYNAMIC` mode)* | `config/settings.yml` |
 | **Entry Window** | `09:20 IST` (skips opening candle) to `< 14:45 IST` | `config/settings.yml` |
-| **Hard EOD Exit** | `15:20 IST` (15:25 candle close) | `src/signal_engine.py` |
+| **Hard EOD Exit** | `15:00 IST` | `src/signal_engine.py` |
 
 ---
 
@@ -40,7 +40,7 @@ Calculated on each closed 5-minute NIFTY 50 spot candle (`src/indicators.py`):
 Entries are evaluated **only on closed 5-minute candles** when:
 - No position is currently open (`position is None`)
 - `trade_today == 0` (maximum 1 trade per day)
-- Opening candle (`09:15–09:20 IST`) is skipped (`skip_first_candle: true`)
+- Opening candle (`09:15–09:20 IST`) is evaluated normally (`skip_first_candle: false`)
 - Candle timestamp is strictly before `14:45 IST` (`entry_cutoff_time: "14:45"`)
 
 ### Call (CE) Entry — Bullish Breakout
