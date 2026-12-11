@@ -154,14 +154,19 @@ def _run_strategy_on_df(
                     continue
 
         indicators = {
+            "st": float(row["st"]) if pd.notna(row.get("st")) else None,
             "bull_trend": bool(row.get("bull_trend", False)),
             "bear_trend": bool(row.get("bear_trend", False)),
+            "ema": float(row["ema"]) if pd.notna(row.get("ema")) else None,
             "rsi": float(row["rsi"]) if pd.notna(row.get("rsi")) else None,
+            "cci": float(row["cci"]) if pd.notna(row.get("cci")) else None,
             "upper_bb": float(row["bb_upper"]) if pd.notna(row.get("bb_upper")) else None,
             "lower_bb": float(row["bb_lower"]) if pd.notna(row.get("bb_lower")) else None,
             "r1": float(row["r1"]) if pd.notna(row.get("r1")) else None,
             "s1": float(row["s1"]) if pd.notna(row.get("s1")) else None,
             "williams_r": float(row["williams_r"]) if pd.notna(row.get("williams_r")) else None,
+            "cpr_width_pct": float(row["cpr_width_pct"]) if pd.notna(row.get("cpr_width_pct")) else None,
+            "cpr_is_narrow": bool(row.get("cpr_is_narrow", False)),
         }
 
         signal = strat.evaluate(candle, indicators)
@@ -321,6 +326,9 @@ def run_portfolio_backtest(
 
         strat_df = tf_cache[tf].copy()
         wr_len = strat.config.params.get("williams_r_length")
+        ema_len = strat.config.params.get("ema_length")
+        cci_len = strat.config.params.get("cci_length")
+        cpr_thresh = float(strat.config.params.get("cpr_narrow_threshold", 0.2))
         strat_df = apply_all(
             strat_df,
             st_atr_period=int(strat.config.params.get("st_atr_period", cfg.st_atr_period)),
@@ -330,6 +338,9 @@ def run_portfolio_backtest(
             bb_length=int(strat.config.params.get("bb_length", cfg.bb_length)),
             bb_mult=float(strat.config.params.get("bb_mult", cfg.bb_mult)),
             williams_r_length=int(wr_len) if wr_len is not None else None,
+            ema_length=int(ema_len) if ema_len is not None else None,
+            cci_length=int(cci_len) if cci_len is not None else None,
+            cpr_narrow_threshold=cpr_thresh,
         )
         eval_df = strat_df[(strat_df["date"] >= bt_start) & (strat_df["date"] <= bt_end)].copy().reset_index(drop=True)
         strat_trades = _run_strategy_on_df(strat, eval_df, lot_size=cfg.lot_size, leg_filter=leg.upper())
