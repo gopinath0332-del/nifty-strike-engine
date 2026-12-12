@@ -38,6 +38,7 @@ except Exception:
     IST = pytz.timezone("Asia/Kolkata")
 
 from kiteconnect import KiteConnect
+from kiteconnect.exceptions import InputException
 
 from src.discord_notifier import DiscordNotifier
 from src.firestore_service import FirestoreService
@@ -47,6 +48,13 @@ from src.signal_engine import SignalEngine
 from src.strike_selector import StrikeSelector, select_strike
 
 logger = logging.getLogger(__name__)
+
+
+def order_tag(strategy_id: str | None) -> str | None:
+    """Kite order tag for a strategy (Kite allows alphanumeric, max 20 chars): 'strategy_4' -> 'strategy4'."""
+    if not strategy_id:
+        return None
+    return re.sub(r"[^A-Za-z0-9]", "", strategy_id)[:20] or None
 
 
 class OrderManager:
@@ -83,6 +91,7 @@ class OrderManager:
         strategy_description: str | None = None,
         timeframe_minutes: int | None = None,
         portfolio_name: str | None = None,
+        broker_sync: bool = True,
     ) -> None:
         self._kite   = kite
         self._engine = signal_engine
@@ -105,6 +114,10 @@ class OrderManager:
         self._target_delta = float(target_delta)
         self._default_product = (product or KiteConnect.PRODUCT_MIS).strip().upper()
         self._strike_selector = StrikeSelector(kite=kite)
+        # Adopting "any open NIFTY option" is only safe with one strategy; with several it would grab a sibling's position.
+        self._broker_sync = broker_sync
+        # Zerodha positions carry no strategy; tagged orders let startup tell whose position is whose.
+        self.order_tag = order_tag(strategy_id)
 
         # In-memory position tracking
         self._open_symbol: str | None   = None
@@ -232,7 +245,7 @@ class OrderManager:
                 logger.warning("Could not verify broker position product before exit: %s", exc)
 
             try:
-                order_id = self._kite.place_order(
+                sell = dict(
                     variety=KiteConnect.VARIETY_REGULAR,
                     exchange=KiteConnect.EXCHANGE_NFO,
                     tradingsymbol=symbol,
@@ -242,7 +255,16 @@ class OrderManager:
                     order_type=KiteConnect.ORDER_TYPE_MARKET,
                     validity=KiteConnect.VALIDITY_DAY,
                     market_protection=-1,
+                    tag=self.order_tag,
                 )
+                try:
+                    order_id = self._kite.place_order(**sell)
+                except InputException as exc:
+                    # An exit must never depend on a label. InputException = request refused, so no order exists yet.
+                    if not sell["tag"]:
+                        raise
+                    logger.warning("Exit for %s rejected with tag %s (%s); retrying without tag.", symbol, sell["tag"], exc)
+                    order_id = self._kite.place_order(**{**sell, "tag": None})
                 exit_order_id = str(order_id)
                 logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
                 fill = self._fetch_fill_price(order_id)
@@ -653,7 +675,7 @@ class OrderManager:
         )
 
         # Pre-entry broker sync (prevents duplicate orders if a manual trade exists)
-        if self._live and self._sync_existing_broker_trade(candle_time):
+        if self._live and self._broker_sync and self._sync_existing_broker_trade(candle_time):
             return
 
         # Margin pre-check
@@ -707,6 +729,7 @@ class OrderManager:
                     order_type=KiteConnect.ORDER_TYPE_MARKET,
                     validity=KiteConnect.VALIDITY_DAY,
                     market_protection=-1,
+                    tag=self.order_tag,
                 )
                 self._entry_order_id = str(order_id)
                 logger.info("LIVE buy order placed: order_id=%s", order_id)

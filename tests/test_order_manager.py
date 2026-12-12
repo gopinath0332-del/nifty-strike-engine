@@ -605,3 +605,72 @@ def test_order_manager_fetches_charges_from_kite_virtual_contract_note():
 
 
 
+
+
+def test_multi_strategy_buy_ignores_sibling_broker_position():
+    """With several strategies, an open position owned by another strategy must not be adopted."""
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": "NIFTY12NOV2624500CE", "product": "NRML",
+                                            "quantity": 65, "average_price": 300.0, "day_buy_quantity": 65}]}
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.return_value = "ORDER_S4"
+    kite.orders.return_value = [{"order_id": "ORDER_S4", "average_price": 245.0}]
+    engine = SignalEngine()
+    om = OrderManager(kite=kite, signal_engine=engine, notifier=MagicMock(), lot_size=65,
+                      live_order_placement=True, state_manager=MagicMock(), broker_sync=False)
+
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+
+    kite.place_order.assert_called_once()
+    assert om.open_symbol == "NIFTY12NOV2624600CE" and om.entry_price == 245.0
+
+
+def test_buy_and_sell_orders_carry_strategy_tag():
+    kite = MagicMock()
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.side_effect = ["BUY_1", "SELL_1"]
+    kite.orders.return_value = [{"order_id": "BUY_1", "average_price": 245.0}, {"order_id": "SELL_1", "average_price": 260.0}]
+    kite.positions.return_value = {"net": []}
+    om = OrderManager(kite=kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=65,
+                      live_order_placement=True, state_manager=MagicMock(), strategy_id="strategy_4", broker_sync=False)
+
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+    om.handle_exit(reason="ST Flip Exit")
+
+    assert [c.kwargs["tag"] for c in kite.place_order.call_args_list] == ["strategy4", "strategy4"]
+
+
+def _tagged_live_om(place_order_effects):
+    kite = MagicMock()
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.side_effect = place_order_effects
+    kite.orders.return_value = [{"order_id": "BUY_1", "average_price": 245.0}, {"order_id": "SELL_2", "average_price": 260.0}]
+    kite.positions.return_value = {"net": []}
+    om = OrderManager(kite=kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=65,
+                      live_order_placement=True, state_manager=MagicMock(), strategy_id="strategy_4", broker_sync=False)
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+    return kite, om
+
+
+def test_exit_rejected_for_tag_is_retried_without_tag():
+    from kiteconnect.exceptions import InputException
+
+    kite, om = _tagged_live_om(["BUY_1", InputException("Invalid `tag`"), "SELL_2"])
+    om.handle_exit(reason="ST Flip Exit")
+
+    assert [c.kwargs["tag"] for c in kite.place_order.call_args_list] == ["strategy4", "strategy4", None]
+    assert om.open_symbol is None
+
+
+def test_exit_network_error_is_not_retried_untagged():
+    """A timeout may still have placed the sell, so retrying could sell twice."""
+    from kiteconnect.exceptions import NetworkException
+
+    kite, om = _tagged_live_om(["BUY_1", NetworkException("timeout")])
+    om.handle_exit(reason="ST Flip Exit")
+
+    assert kite.place_order.call_count == 2
+    assert om.open_symbol == "NIFTY12NOV2624600CE"

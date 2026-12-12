@@ -151,6 +151,13 @@ class SessionManager:
         self._strategies: list[BaseStrategy] = build_portfolio(settings)
         self._slots: list[_StrategySlot] = []
         now_ist_init = datetime.now(tz=IST)
+        multi = len(self._strategies) > 1
+        # Today's contracts each strategy already owns, so orphan adoption never takes a sibling's position.
+        owned_symbols = set()
+        for strat in self._strategies:
+            pos = StateManager(state_file=f"data/active_position_{strat.strategy_id}.json").load_active_position()
+            if pos and pos.get("date") == now_ist_init.date().isoformat():
+                owned_symbols.add(pos["symbol"])
 
         for idx, strat in enumerate(self._strategies):
             sm = (
@@ -181,6 +188,7 @@ class SessionManager:
                 strategy_description=strat.description,
                 timeframe_minutes=strat.timeframe_minutes,
                 portfolio_name=settings.portfolio_name,
+                broker_sync=not multi,
             )
 
             # Startup reconciliation and recovery for this strategy
@@ -191,10 +199,12 @@ class SessionManager:
                 "signal_engine": strat.signal_engine,
                 "live_mode": settings.live_order_placement,
                 "notifier": self._notifier,
+                "order_tag": om.order_tag,
             }
-            if len(self._strategies) > 1:
+            if multi:
                 rec_kwargs["adopt_orphans"] = (idx == 0)
                 rec_kwargs["check_broker_traded_today"] = False
+                rec_kwargs["exclude_symbols"] = owned_symbols
             rec_result = sm.reconcile(**rec_kwargs)
             logger.info("Reconciliation complete (%s): %s", strat.strategy_id, rec_result.get("status"))
 

@@ -303,3 +303,100 @@ def test_reconcile_adopts_orphan_nrml_product(state_mgr, temp_state_file):
     loaded = state_mgr.load_active_position()
     assert loaded is not None
     assert loaded["product"] == "NRML"
+
+
+def test_two_strategies_sharing_one_broker_position_each_restore_own_qty(tmp_path):
+    """S2 and S4 each bought 65 of the same contract (broker shows 130): each must sell only its 65."""
+    sym = "NIFTY12NOV2624600CE"
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": sym, "product": "NRML", "quantity": 130, "average_price": 250.0}]}
+
+    restored = {}
+    for sid in ("strategy_2", "strategy_4"):
+        sm = StateManager(state_file=str(tmp_path / f"active_position_{sid}.json"))
+        sm.record_entry(trade_id=sid, symbol=sym, option_type="CE", entry_price=250.0,
+                        entry_time=datetime.now(tz=IST), qty=65, spot_price=24600.0, product="NRML")
+        engine = SignalEngine(state_manager=sm)
+        om = OrderManager(kite=kite, signal_engine=engine, notifier=MagicMock(), live_order_placement=True)
+        sm.reconcile(kite=kite, order_manager=om, signal_engine=engine, live_mode=True,
+                     adopt_orphans=False, check_broker_traded_today=False)
+        restored[sid] = om._qty
+
+    assert restored == {"strategy_2": 65, "strategy_4": 65}
+
+
+def test_orphan_adoption_skips_contract_owned_by_another_strategy(tmp_path):
+    """Strategy 1 (no state file) must not adopt Strategy 2's open position at startup."""
+    sym = "NIFTY12NOV2624600CE"
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": sym, "product": "NRML", "quantity": 65, "average_price": 250.0}]}
+    sm = StateManager(state_file=str(tmp_path / "active_position_strategy_1.json"))
+    engine = SignalEngine(state_manager=sm)
+    om = OrderManager(kite=kite, signal_engine=engine, notifier=MagicMock(), live_order_placement=True)
+
+    result = sm.reconcile(kite=kite, order_manager=om, signal_engine=engine, live_mode=True,
+                          adopt_orphans=True, check_broker_traded_today=False, exclude_symbols={sym})
+
+    assert result["status"] == "synced"
+    assert om.open_symbol is None and engine.position is None
+    assert sm.load_active_position() is None
+
+
+def _tagged_kite(sym, orders, broker_qty):
+    kite = MagicMock()
+    kite.orders.return_value = [
+        {"tag": tag, "tradingsymbol": sym, "transaction_type": side, "filled_quantity": qty, "average_price": 250.0}
+        for tag, side, qty in orders
+    ]
+    kite.positions.return_value = {"net": [{"tradingsymbol": sym, "product": "NRML", "quantity": broker_qty,
+                                            "average_price": 250.0}]} if broker_qty else {"net": []}
+    return kite
+
+
+def _reconcile(tmp_path, sid, kite, **kw):
+    sm = StateManager(state_file=str(tmp_path / f"active_position_{sid}.json"))
+    engine = SignalEngine(state_manager=sm)
+    om = OrderManager(kite=kite, signal_engine=engine, notifier=MagicMock(), live_order_placement=True)
+    result = sm.reconcile(kite=kite, order_manager=om, signal_engine=engine, live_mode=True,
+                          check_broker_traded_today=False, order_tag=sid.replace("_", ""), **kw)
+    return result, om, engine, sm
+
+
+def test_lost_state_file_rebuilt_from_tagged_orders_and_not_adopted_by_strategy_1(tmp_path):
+    sym = "NIFTY12NOV2624600CE"
+    kite = _tagged_kite(sym, [("strategy2", "BUY", 65), ("strategy4", "BUY", 65)], broker_qty=130)
+
+    # Strategy 1 runs first with orphan adoption on: both lots belong to tagged strategies
+    r1, om1, _, _ = _reconcile(tmp_path, "strategy_1", kite, adopt_orphans=True)
+    assert r1["status"] == "synced" and om1.open_symbol is None
+
+    r4, om4, eng4, sm4 = _reconcile(tmp_path, "strategy_4", kite, adopt_orphans=False)
+    assert r4["status"] == "recovered_from_tagged_orders"
+    assert (om4.open_symbol, om4._qty, om4.entry_price, eng4.position) == (sym, 65, 250.0, "CE")
+    assert sm4.load_active_position()["qty"] == 65
+
+
+def test_tagged_round_trip_today_blocks_a_second_trade(tmp_path):
+    kite = _tagged_kite("NIFTY12NOV2624600CE", [("strategy4", "BUY", 65), ("strategy4", "SELL", 65)], broker_qty=0)
+    result, om, engine, _ = _reconcile(tmp_path, "strategy_4", kite, adopt_orphans=False)
+    assert result["status"] == "synced" and om.open_symbol is None
+    assert engine.trade_today == 1
+
+
+def test_tag_found_only_in_tags_list_still_rebuilds_position(tmp_path):
+    sym = "NIFTY12NOV2624600CE"
+    kite = _tagged_kite(sym, [], broker_qty=65)
+    kite.orders.return_value = [{"tag": None, "tags": ["mktp", "mktp:2.00", "strategy4"], "tradingsymbol": sym,
+                                 "transaction_type": "BUY", "filled_quantity": 65, "average_price": 250.0}]
+    result, om, _, _ = _reconcile(tmp_path, "strategy_4", kite, adopt_orphans=False)
+    assert result["status"] == "recovered_from_tagged_orders" and om._qty == 65
+
+
+def test_kite_system_tags_do_not_block_orphan_adoption(tmp_path):
+    """A manual order Kite tagged 'mktp' is still an orphan, not another strategy's position."""
+    sym = "NIFTY12NOV2624600CE"
+    kite = _tagged_kite(sym, [], broker_qty=65)
+    kite.orders.return_value = [{"tag": None, "tags": ["mktp"], "tradingsymbol": sym,
+                                 "transaction_type": "BUY", "filled_quantity": 65, "average_price": 250.0}]
+    result, om, _, _ = _reconcile(tmp_path, "strategy_1", kite, adopt_orphans=True)
+    assert result["status"] == "orphan_position_adopted" and om.open_symbol == sym
