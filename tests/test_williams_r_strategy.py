@@ -254,3 +254,23 @@ def test_live_session_subscribes_open_option_token() -> None:
 
     assert sm._option_tokens == {12345: sm._slots}
     assert s.on_option_tick(174.0) == (True, "Stop Loss (-13%)")
+
+
+def test_failed_stop_exit_keeps_strategy_and_stop_armed():
+    """If the stop-loss sell fails, the strategy must not think it is flat."""
+    import threading
+    from unittest.mock import MagicMock
+
+    from src.session_manager import SessionManager, _StrategySlot
+
+    s = _make_strategy()
+    s.on_entry_filled("CE", entry_price=200.0)
+    om = MagicMock(open_symbol="NIFTY16DEC2625900CE")
+    om.handle_exit.return_value = False
+    sm = SessionManager.__new__(SessionManager)
+    sm._option_exit_lock, sm._spot = threading.Lock(), 25900.0
+    slot = _StrategySlot(strategy=s, order_manager=om, state_manager=None, timeframe_minutes=3)
+
+    sm._handle_option_sl_exit(slot, "Stop Loss (-13%)", 170.0, _make_candle(10, 0, 25900.0).timestamp)
+
+    assert s.position == "CE" and s.trailing_stop.is_active

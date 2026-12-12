@@ -984,12 +984,13 @@ class SessionManager:
                 om.open_symbol,
                 ltp,
             )
-            om.handle_exit(
+            if not om.handle_exit(
                 reason=reason,
                 exit_price=ltp,
                 candle_time=ts.astimezone(IST),
                 spot=self._spot,
-            )
+            ):
+                return  # sell failed: position still open, keep its stop armed
             slot.strategy.on_exit_filled()
             self._sync_option_subscriptions(subscribe_live=False)
 
@@ -1195,14 +1196,15 @@ class SessionManager:
                 )
 
                 if result.exit_ce or result.exit_pe:
-                    om.handle_exit(
+                    # Only mark the strategy flat if the sell went through; else it re-signals next candle.
+                    if om.handle_exit(
                         reason=result.exit_reason,
                         exit_price=0.0,
                         candle_time=candle.timestamp,
                         spot=self._spot,
-                    )
-                    strat.on_exit_filled()
-                    self._sync_option_subscriptions(subscribe_live=False)
+                    ):
+                        strat.on_exit_filled()
+                        self._sync_option_subscriptions(subscribe_live=False)
                 elif result.ce_entry:
                     om.handle_ce_entry(
                         spot=self._spot,

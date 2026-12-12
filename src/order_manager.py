@@ -50,6 +50,10 @@ from src.strike_selector import StrikeSelector, select_strike
 logger = logging.getLogger(__name__)
 
 
+class OrderRejected(Exception):
+    """The broker rejected or cancelled an order, so nothing was filled."""
+
+
 def order_tag(strategy_id: str | None) -> str | None:
     """Kite order tag for a strategy (Kite allows alphanumeric, max 20 chars): 'strategy_4' -> 'strategy4'."""
     if not strategy_id:
@@ -206,11 +210,11 @@ class OrderManager:
         exit_price: float = 0.0,
         candle_time: datetime | None = None,
         spot: float | None = None,
-    ) -> None:
-        """Close the currently open option position."""
+    ) -> bool:
+        """Close the open position. Returns False if the sell failed and the position is still open."""
         if self._open_symbol is None:
             logger.warning("handle_exit called but no open position tracked.")
-            return
+            return True
 
         symbol = self._open_symbol
         now_ts = candle_time or datetime.now(tz=IST)
@@ -272,8 +276,11 @@ class OrderManager:
                     opt_exit_price = fill
             except Exception as exc:
                 logger.error("Exit order failed: %s", exc)
-                self._notify.error(f"Exit order failed for {symbol}: {exc}")
-                return
+                self._notify.error(
+                    f"Exit order failed for {symbol}: {exc}\n"
+                    f"Position is STILL OPEN at the broker; the engine keeps managing it and will retry."
+                )
+                return False
         else:
             logger.info("[SIMULATION] Exit order skipped (LIVE_ORDER_PLACEMENT=false)")
 
@@ -376,6 +383,7 @@ class OrderManager:
         self._current_trade_id = None
         self._entry_order_id = None
         self._open_product = self._default_product
+        return True
 
     def _fetch_trade_charges(
         self,
@@ -878,7 +886,8 @@ class OrderManager:
         """
         Fetch average fill price from Kite order book with brief retries
         so market fills have time to settle in Kite's order API.
-        Returns None if unavailable (graceful degradation).
+        Returns None if no price yet (graceful degradation).
+        Raises OrderRejected if the broker rejected or cancelled the order.
         """
         for attempt in range(retries):
             try:
@@ -890,7 +899,9 @@ class OrderManager:
                             return avg
                         status = str(o.get("status") or "").upper()
                         if status in ("REJECTED", "CANCELLED"):
-                            return None
+                            raise OrderRejected(f"order {order_id} {status}: {o.get('status_message') or 'no reason given'}")
+            except OrderRejected:
+                raise
             except Exception as exc:
                 logger.warning("Could not fetch fill price (attempt %d): %s", attempt + 1, exc)
                 return None

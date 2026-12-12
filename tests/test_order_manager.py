@@ -674,3 +674,33 @@ def test_exit_network_error_is_not_retried_untagged():
 
     assert kite.place_order.call_count == 2
     assert om.open_symbol == "NIFTY12NOV2624600CE"
+
+
+def test_rejected_buy_records_no_position():
+    """A rejected buy must not create a position, or the exit would sell an option we never bought."""
+    kite = MagicMock()
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.return_value = "BUY_1"
+    kite.orders.return_value = [{"order_id": "BUY_1", "status": "REJECTED", "average_price": 0,
+                                 "status_message": "Quantity exceeds freeze limit"}]
+    engine, state, notify = SignalEngine(), MagicMock(), MagicMock()
+    om = OrderManager(kite=kite, signal_engine=engine, notifier=notify, lot_size=65,
+                      live_order_placement=True, state_manager=state, broker_sync=False)
+
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+
+    assert om.open_symbol is None and engine.position is None
+    state.record_entry.assert_not_called()
+    assert "freeze limit" in notify.error.call_args.args[0]
+
+
+def test_rejected_sell_keeps_position_open():
+    kite, om = _tagged_live_om(["BUY_1", "SELL_2"])
+    kite.orders.return_value = [{"order_id": "SELL_2", "status": "REJECTED", "status_message": "Price band"}]
+
+    assert om.handle_exit(reason="ST Flip Exit") is False
+
+    assert om.open_symbol == "NIFTY12NOV2624600CE"
+    assert om._engine.position == "CE"
+    assert "STILL OPEN" in om._notify.error.call_args.args[0]
