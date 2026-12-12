@@ -47,7 +47,6 @@ from config.settings import Settings
 from src.candle_builder import Candle, CandleBuilder
 from src.discord_notifier import DiscordNotifier
 from src.firestore_service import FirestoreService
-from src.indicators import apply_all
 from src.kite_auth import build_authenticated_kite
 from src.market_calendar import (
     get_holiday_name,
@@ -60,7 +59,6 @@ from src.market_calendar import (
 )
 from src.order_manager import OrderManager
 from src.position_sizer import PositionSizer
-from src.signal_engine import SignalEngine
 from src.state_manager import StateManager
 from src.strategies import BaseStrategy, build_portfolio
 
@@ -241,31 +239,9 @@ class SessionManager:
             self._engine = self._slots[0].strategy.signal_engine
             self._order_mgr = self._slots[0].order_manager
         else:
-            self._state_manager = state_manager or StateManager()
-            self._engine = SignalEngine(
-                entry_cutoff=time(*settings.entry_cutoff_hhmm),
-                eod_exit=time(*settings.eod_exit_hhmm),
-                state_manager=self._state_manager,
-                skip_first_candle=getattr(settings, "skip_first_candle", False),
-                rsi_overbought=settings.rsi_overbought,
-                rsi_oversold=settings.rsi_oversold,
-            )
-            self._order_mgr = OrderManager(
-                kite=self._kite,
-                signal_engine=self._engine,
-                notifier=self._notifier,
-                lot_size=settings.lot_size,
-                live_order_placement=settings.live_order_placement,
-                strategy_name=settings.strategy_name,
-                firestore_service=self._firestore,
-                state_manager=self._state_manager,
-                position_sizer=self._sizer,
-                use_broker_balance=settings.sizing_use_broker_balance,
-                sizing_mode=settings.sizing_mode,
-                strike_selection_mode=settings.strike_selection_mode,
-                target_delta=settings.target_delta,
-                product=settings.product,
-            )
+            # Every strategy disabled = paused: no engine, so no orders can be placed.
+            logger.warning("No enabled strategies in portfolio.strategies — engine will stay idle (no orders).")
+            self._state_manager = self._engine = self._order_mgr = None
 
         # Log initial position sizing & broker balance status
         try:
@@ -681,8 +657,6 @@ class SessionManager:
             "Session watchdog armed: Hard EOD exit guard at %s IST | Market close guard at 15:30 IST.",
             self._s.eod_exit_time,
         )
-        eod_hh, eod_mm = self._s.eod_exit_hhmm
-        eod_target = time(eod_hh, eod_mm)
 
         while self._running:
             try:
@@ -690,17 +664,11 @@ class SessionManager:
                 now_t = now_ist.time()
 
                 # 1. Hard EOD Exit Guard across all active portfolio strategies
-                open_slots = (
-                    [
-                        slot for slot in self._slots
-                        if slot.order_manager.open_symbol is not None
-                        and now_t >= time(*slot.strategy.config.eod_exit_hhmm)
-                    ]
-                    if self._slots
-                    else []
-                )
-                if not self._slots and now_t >= eod_target and self._order_mgr.open_symbol is not None:
-                    open_slots = [None]  # fallback for legacy single-engine tests
+                open_slots = [
+                    slot for slot in self._slots
+                    if slot.order_manager.open_symbol is not None
+                    and now_t >= time(*slot.strategy.config.eod_exit_hhmm)
+                ]
 
                 if open_slots:
                     exit_spot = self._spot
@@ -712,9 +680,9 @@ class SessionManager:
                             logger.debug("Failed to fetch spot LTP during EOD watchdog exit: %s", exc)
 
                     for slot in open_slots:
-                        om = slot.order_manager if slot is not None else self._order_mgr
-                        eod_str = slot.strategy.config.eod_exit_time if slot is not None else self._s.eod_exit_time
-                        strat_tag = slot.strategy.strategy_id if slot is not None else "primary"
+                        om = slot.order_manager
+                        eod_str = slot.strategy.config.eod_exit_time
+                        strat_tag = slot.strategy.strategy_id
                         logger.warning(
                             "🚨 [EOD WATCHDOG] [%s] Current time %s >= EOD cutoff %s with open position %s! "
                             "Triggering hard EOD exit.",
@@ -842,23 +810,18 @@ class SessionManager:
         )
 
         # 2. Trades taken summary (portfolio-wide)
-        if self._slots:
-            trades_count = sum(slot.strategy.trade_today for slot in self._slots)
-            if trades_count == 0:
-                trades_str = "0 (No strategy met entry criteria)"
-            else:
-                parts = [
-                    f"{slot.strategy.label}: {slot.strategy.trade_today}"
-                    for slot in self._slots
-                    if slot.strategy.trade_today > 0
-                ]
-                trades_str = f"{trades_count} total (" + ", ".join(parts) + ")"
+        trades_count = sum(slot.strategy.trade_today for slot in self._slots)
+        if not self._slots:
+            trades_str = "0 (No strategies enabled — engine idle)"
+        elif trades_count == 0:
+            trades_str = "0 (No strategy met entry criteria)"
         else:
-            trades_count = self._engine.trade_today
-            if trades_count == 0:
-                trades_str = "0 (No breakout met all 4 filter criteria)"
-            else:
-                trades_str = f"{trades_count} (Completed & Managed)"
+            parts = [
+                f"{slot.strategy.label}: {slot.strategy.trade_today}"
+                for slot in self._slots
+                if slot.strategy.trade_today > 0
+            ]
+            trades_str = f"{trades_count} total (" + ", ".join(parts) + ")"
 
         # 3. Next session label with holiday awareness
         next_trade_date = get_next_trading_day(now_ist, self._custom_holidays)
@@ -1117,44 +1080,6 @@ class SessionManager:
             df = pd.DataFrame(list(buf))
 
             target_slots = [slot for slot in self._slots if slot.timeframe_minutes == tf]
-            if not target_slots and not self._slots:
-                # Legacy fallback when _slots is empty in mocked tests
-                df_ind = apply_all(
-                    df,
-                    st_atr_period=self._s.st_atr_period,
-                    st_factor=self._s.st_factor,
-                    st_buffer_points=self._s.st_buffer_points,
-                    rsi_length=self._s.rsi_length,
-                    bb_length=self._s.bb_length,
-                    bb_mult=self._s.bb_mult,
-                    daily_pivots=self._daily_pivots,
-                )
-                last = df_ind.iloc[-1]
-                indicators = {
-                    "bull_trend": bool(last.get("bull_trend", False)),
-                    "bear_trend": bool(last.get("bear_trend", False)),
-                    "rsi": float(last["rsi"]) if pd.notna(last.get("rsi")) else None,
-                    "upper_bb": float(last["bb_upper"]) if pd.notna(last.get("bb_upper")) else None,
-                    "lower_bb": float(last["bb_lower"]) if pd.notna(last.get("bb_lower")) else None,
-                    "r1": float(last["r1"]) if pd.notna(last.get("r1")) else None,
-                    "s1": float(last["s1"]) if pd.notna(last.get("s1")) else None,
-                }
-                result = self._engine.evaluate(candle, indicators)
-                if result.exit_ce or result.exit_pe:
-                    self._order_mgr.handle_exit(
-                        reason=result.exit_reason, exit_price=0.0,
-                        candle_time=candle.timestamp, spot=self._spot,
-                    )
-                elif result.ce_entry:
-                    self._order_mgr.handle_ce_entry(
-                        spot=self._spot, candle_time=candle.timestamp, indicators=indicators,
-                    )
-                elif result.pe_entry:
-                    self._order_mgr.handle_pe_entry(
-                        spot=self._spot, candle_time=candle.timestamp, indicators=indicators,
-                    )
-                return
-
             for slot in target_slots:
                 strat = slot.strategy
                 om = slot.order_manager

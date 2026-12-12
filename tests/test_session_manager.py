@@ -480,3 +480,34 @@ def test_signals_logger_not_propagating(tmp_path, monkeypatch):
 
 
 
+
+
+def test_all_strategies_disabled_places_no_orders(monkeypatch):
+    """Disabling every strategy is the off switch: no fallback engine may trade."""
+    from src.candle_builder import Candle
+
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    settings = _mock_settings()
+    for cfg in settings.portfolio_strategies:
+        cfg.enabled = False
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    notifier = MagicMock()
+
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=notifier,
+                        firestore=MagicMock(), state_manager=MagicMock())
+    assert sm._slots == [] and sm._order_mgr is None
+
+    # A breakout candle on a full buffer: the old fallback would have bought here.
+    tf = sm._primary_timeframe
+    for i in range(60):
+        sm._candle_buffers[tf].append({"open": 24000 + i, "high": 24010 + i, "low": 23990 + i,
+                                        "close": 24005 + i * 5, "volume": 0,
+                                        "timestamp": datetime(2026, 11, 26, 9, 15, tzinfo=IST), "date": date(2026, 11, 26)})
+    sm._process_closed_candle(Candle(timestamp=datetime(2026, 11, 26, 10, 0, tzinfo=IST), open=24400,
+                                     high=24600, low=24400, close=24600, volume=0), tf)
+
+    kite.place_order.assert_not_called()
+    notifier.error.assert_not_called()
+    sm._send_eod_summary(datetime(2026, 11, 26, 15, 30, tzinfo=IST))
+    assert "engine idle" in notifier.eod_summary.call_args.kwargs["trades_taken_str"]
