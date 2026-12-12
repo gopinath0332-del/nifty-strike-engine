@@ -511,3 +511,24 @@ def test_all_strategies_disabled_places_no_orders(monkeypatch):
     notifier.error.assert_not_called()
     sm._send_eod_summary(datetime(2026, 11, 26, 15, 30, tzinfo=IST))
     assert "engine idle" in notifier.eod_summary.call_args.kwargs["trades_taken_str"]
+
+
+def test_lot_size_comes_from_settings_not_hardcoded_65(monkeypatch):
+    """When NSE changes the NIFTY lot size, trade.lot_size must drive sizing and lot counts."""
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    settings = _mock_settings()
+    settings.lot_size = 75
+    settings.sizing_mode = "DYNAMIC"
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+    om = sm._order_mgr
+    assert sm._sizer.units_per_lot == 75
+
+    # DYNAMIC sizing must order whole 75-unit lots (multiples of 65 would be rejected)
+    om._sizing_mode = "DYNAMIC"
+    om._resolve_compounding_capital = lambda: 1_00_000.0
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 26, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=100.0)
+    assert om._qty > 0 and om._qty % 75 == 0

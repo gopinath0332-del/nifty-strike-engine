@@ -112,7 +112,7 @@ class OrderManager:
         self._portfolio_name = portfolio_name
         self._firestore = firestore_service
         self._state_manager = state_manager
-        self._sizer = position_sizer or PositionSizer(units_per_lot=65)
+        self._sizer = position_sizer or PositionSizer(units_per_lot=lot_size)
         self._use_broker_balance = use_broker_balance
         self._sizing_mode = sizing_mode.strip().upper()
         self._strike_selection_mode = strike_selection_mode.strip().upper()
@@ -540,11 +540,11 @@ class OrderManager:
         if self._use_broker_balance and self._live:
             broker_cash = self._sizer.fetch_broker_cash(self._kite)
 
-        current_lots = max(1, self._qty // 65)
+        current_lots = max(1, self._qty // self._base_qty)
         decision = self._sizer.evaluate(trades, current_lots=current_lots, broker_capital=broker_cash)
 
         logger.info(
-            "[SIZING ENGINE] %s | Current: %d lot(s) | Rec: %d lot(s) | PnL=₹%+,.2f | DD=%.1f%% | %s",
+            "[SIZING ENGINE] %s | Current: %d lot(s) | Rec: %d lot(s) | PnL=%+.2f | DD=%.1f%% | %s",
             decision.headline, decision.current_lots, decision.recommended_lots,
             decision.net_pnl, decision.drawdown_pct, decision.reason,
         )
@@ -581,7 +581,7 @@ class OrderManager:
         if self._use_broker_balance and self._live:
             broker_cash = self._sizer.fetch_broker_cash(self._kite)
 
-        current_lots = max(1, self._qty // 65)
+        current_lots = max(1, self._qty // self._base_qty)
         return self._sizer.evaluate(trades, current_lots=current_lots, broker_capital=broker_cash)
 
     # ------------------------------------------------------------------
@@ -708,7 +708,7 @@ class OrderManager:
             dyn_lots = self._sizer.calculate_compounding_lots(capital, premium_estimate)
             self._qty = dyn_lots * self._sizer.units_per_lot
             logger.info(
-                "[DYNAMIC SIZING] Capital=₹%,.2f | Alloc=%.0f%% | EstPrem=₹%.2f -> %d lot(s) (%d qty)",
+                "[DYNAMIC SIZING] Capital=₹%.2f | Alloc=%.0f%% | EstPrem=₹%.2f -> %d lot(s) (%d qty)",
                 capital, self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
             )
         else:

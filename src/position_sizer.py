@@ -59,10 +59,6 @@ class SizingDecision:
     headline: str
     reason: str
 
-    @property
-    def recommended_units(self) -> int:
-        return self.recommended_lots * 65
-
 
 class PositionSizer:
     """

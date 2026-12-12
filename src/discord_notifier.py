@@ -85,9 +85,10 @@ class DiscordNotifier:
         Included in every message footer so it is always visible.
     """
 
-    def __init__(self, webhook_url: str, live_order_placement: bool = False) -> None:
+    def __init__(self, webhook_url: str, live_order_placement: bool = False, lot_size: int = 65) -> None:
         self._url   = webhook_url.strip() if webhook_url else ""
         self._live  = live_order_placement
+        self._lot_size = lot_size  # units per lot (settings trade.lot_size), for "N lot" labels
         self._queue: queue.Queue[dict | None] = queue.Queue(maxsize=1000)
         self._session = requests.Session()
 
@@ -138,7 +139,7 @@ class DiscordNotifier:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
             ("NIFTY Spot", f"₹{spot:,.2f}", True),
-            ("Lot Size", f"{qty} units ({max(1, qty // 65)} lot)" if qty >= 65 else f"{qty} units", True),
+            ("Lot Size", f"{qty} units ({qty // self._lot_size} lot)" if qty >= self._lot_size else f"{qty} units", True),
         ])
         if entry_price is not None:
             margin = entry_price * qty
@@ -200,7 +201,7 @@ class DiscordNotifier:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
             ("NIFTY Spot", f"₹{spot:,.2f}", True),
-            ("Lot Size", f"{qty} units ({max(1, qty // 65)} lot)" if qty >= 65 else f"{qty} units", True),
+            ("Lot Size", f"{qty} units ({qty // self._lot_size} lot)" if qty >= self._lot_size else f"{qty} units", True),
         ])
         if entry_price is not None:
             margin = entry_price * qty
@@ -501,8 +502,8 @@ class DiscordNotifier:
         """Sends rich position sizing recommendation alert to Discord."""
         color = _COLOR["profit"] if action == "SCALE_UP" else (_COLOR["loss"] if action == "STEP_DOWN" else _COLOR["info"])
         fields = [
-            ("Current Size", f"{current_lots} lot(s) ({current_lots * 65} units)", True),
-            ("Recommended Size", f"**{recommended_lots} lot(s)** ({recommended_lots * 65} units)", True),
+            ("Current Size", f"{current_lots} lot(s) ({current_lots * self._lot_size} units)", True),
+            ("Recommended Size", f"**{recommended_lots} lot(s)** ({recommended_lots * self._lot_size} units)", True),
             ("Action", f"**{action}**", True),
             ("Track Record", f"{total_trades} trades (Win Rate: {win_rate:.1f}%)", True),
             ("Net Profit / Equity", f"₹{net_pnl:+,.2f} (Eq: ₹{current_equity:,.2f})", True),

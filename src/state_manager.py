@@ -209,7 +209,7 @@ class StateManager:
             opt_type = str(active_pos.get("option_type", "CE"))
             entry_price = float(active_pos.get("entry_price", 0.0))
             trade_id = str(active_pos.get("trade_id", f"REC_{today_str}_{opt_type}"))
-            qty = int(active_pos.get("qty", 65))
+            qty = int(active_pos.get("qty", order_manager._base_qty))
             product = str(active_pos.get("product") or "MIS").upper()
 
             if live_mode and kite:

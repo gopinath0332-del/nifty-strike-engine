@@ -128,6 +128,7 @@ class SessionManager:
         self._notifier = notifier or DiscordNotifier(
             webhook_url=settings.discord_webhook_url,
             live_order_placement=settings.live_order_placement,
+            lot_size=settings.lot_size,
         )
         self._firestore = firestore or FirestoreService(
             credentials_path=settings.firestore_credentials_path,
@@ -141,7 +142,7 @@ class SessionManager:
             profit_step_per_lot=settings.sizing_profit_step_per_lot,
             min_trades_per_scale=settings.sizing_min_trades_per_scale,
             step_down_dd_pct=settings.sizing_step_down_dd_pct,
-            units_per_lot=65,
+            units_per_lot=settings.lot_size,
             alloc_pct=settings.sizing_alloc_pct,
         )
 
@@ -247,7 +248,7 @@ class SessionManager:
         try:
             init_sizing = self._order_mgr.evaluate_sizing_status()
             logger.info(
-                "Sizing Engine Ready: Current=%d lot(s) | Rec=%d lot(s) | Equity=₹%,.2f | %s",
+                "Sizing Engine Ready: Current=%d lot(s) | Rec=%d lot(s) | Equity=₹%.2f | %s",
                 init_sizing.current_lots, init_sizing.recommended_lots,
                 init_sizing.current_equity, init_sizing.reason,
             )
