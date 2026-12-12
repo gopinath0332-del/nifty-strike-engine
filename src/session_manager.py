@@ -256,7 +256,6 @@ class SessionManager:
 
         # Option token subscriptions for tick-by-tick SL / Trailing SL
         self._option_tokens: dict[int, list[_StrategySlot]] = {}
-        self._option_exit_lock = threading.Lock()
         self._sync_option_subscriptions(subscribe_live=False)
 
         # Multi-timeframe CandleBuilders & rolling OHLCV buffers
@@ -936,26 +935,26 @@ class SessionManager:
         ts: datetime,
     ) -> None:
         """Execute an option-level SL / TSL exit in a background thread."""
-        with self._option_exit_lock:
-            om = slot.order_manager
-            if om.open_symbol is None:
-                return
-            logger.warning(
-                "🛑 [OPTION SL/TSL] [%s] %s triggered for %s at LTP=%.2f",
-                slot.strategy.strategy_id,
-                reason,
-                om.open_symbol,
-                ltp,
-            )
-            if not om.handle_exit(
-                reason=reason,
-                exit_price=ltp,
-                candle_time=ts.astimezone(IST),
-                spot=self._spot,
-            ):
-                return  # sell failed: position still open, keep its stop armed
-            slot.strategy.on_exit_filled()
-            self._sync_option_subscriptions(subscribe_live=False)
+        # No lock here: OrderManager.handle_exit serialises exits per position.
+        om = slot.order_manager
+        if om.open_symbol is None:
+            return
+        logger.warning(
+            "🛑 [OPTION SL/TSL] [%s] %s triggered for %s at LTP=%.2f",
+            slot.strategy.strategy_id,
+            reason,
+            om.open_symbol,
+            ltp,
+        )
+        if not om.handle_exit(
+            reason=reason,
+            exit_price=ltp,
+            candle_time=ts.astimezone(IST),
+            spot=self._spot,
+        ):
+            return  # sell failed: position still open, keep its stop armed
+        slot.strategy.on_exit_filled()
+        self._sync_option_subscriptions(subscribe_live=False)
 
     def _on_connect(self, ws, response) -> None:  # noqa: ANN001
         self._recovering_ws = False

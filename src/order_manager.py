@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from datetime import datetime
 from typing import Any
@@ -122,6 +123,8 @@ class OrderManager:
         self._broker_sync = broker_sync
         # Zerodha positions carry no strategy; tagged orders let startup tell whose position is whose.
         self.order_tag = order_tag(strategy_id)
+        # Candle, EOD-watchdog and option-tick threads can all exit; only one sell per position.
+        self._exit_lock = threading.Lock()
 
         # In-memory position tracking
         self._open_symbol: str | None   = None
@@ -212,8 +215,18 @@ class OrderManager:
         spot: float | None = None,
     ) -> bool:
         """Close the open position. Returns False if the sell failed and the position is still open."""
+        with self._exit_lock:
+            return self._exit_locked(reason, exit_price, candle_time, spot)
+
+    def _exit_locked(
+        self,
+        reason: str,
+        exit_price: float,
+        candle_time: datetime | None,
+        spot: float | None,
+    ) -> bool:
         if self._open_symbol is None:
-            logger.warning("handle_exit called but no open position tracked.")
+            logger.warning("handle_exit called but no open position tracked (already exited?).")
             return True
 
         symbol = self._open_symbol

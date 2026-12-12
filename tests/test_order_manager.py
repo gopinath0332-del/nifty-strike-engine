@@ -704,3 +704,28 @@ def test_rejected_sell_keeps_position_open():
     assert om.open_symbol == "NIFTY12NOV2624600CE"
     assert om._engine.position == "CE"
     assert "STILL OPEN" in om._notify.error.call_args.args[0]
+
+
+def test_two_threads_exiting_together_send_one_sell():
+    """Candle, EOD watchdog and stop-loss threads may all exit at once: only one SELL may reach Kite."""
+    import threading
+    import time as _t
+
+    kite, om = _tagged_live_om(["BUY_1"])
+    sells = []
+
+    def slow_sell(**kw):
+        sells.append(kw["transaction_type"])
+        _t.sleep(0.2)  # network latency: the window the race needs
+        return "SELL_2"
+
+    kite.place_order.side_effect = slow_sell
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(om.handle_exit(reason=r))) for r in ("ST Flip Exit", "EOD 15:10 Watchdog Exit")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sells == ["SELL"]
+    assert results == [True, True] and om.open_symbol is None
