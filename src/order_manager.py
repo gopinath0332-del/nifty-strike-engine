@@ -98,6 +98,7 @@ class OrderManager:
         timeframe_minutes: int | None = None,
         portfolio_name: str | None = None,
         broker_sync: bool = True,
+        strike_selector: StrikeSelector | None = None,
     ) -> None:
         self._kite   = kite
         self._engine = signal_engine
@@ -119,7 +120,8 @@ class OrderManager:
         self._strike_selection_mode = strike_selection_mode.strip().upper()
         self._target_delta = float(target_delta)
         self._default_product = (product or KiteConnect.PRODUCT_MIS).strip().upper()
-        self._strike_selector = StrikeSelector(kite=kite)
+        # Shared across strategies by SessionManager so the NFO instrument list is downloaded once a day.
+        self._strike_selector = strike_selector or StrikeSelector(kite=kite)
         # Adopting "any open NIFTY option" is only safe with one strategy; with several it would grab a sibling's position.
         self._broker_sync = broker_sync
         # Zerodha positions carry no strategy; tagged orders let startup tell whose position is whose.

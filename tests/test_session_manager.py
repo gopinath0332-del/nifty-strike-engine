@@ -532,3 +532,20 @@ def test_lot_size_comes_from_settings_not_hardcoded_65(monkeypatch):
     om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
             candle_time=datetime(2026, 11, 26, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=100.0)
     assert om._qty > 0 and om._qty % 75 == 0
+
+
+def test_strategies_share_one_instrument_download(monkeypatch):
+    """All strategies use one StrikeSelector, so the ~1 lakh-row NFO list is fetched once a day."""
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    kite.instruments.return_value = [{"name": "NIFTY", "instrument_type": "CE",
+                                      "tradingsymbol": "NIFTY01DEC2626000CE", "instrument_token": 111}]
+    sm = SessionManager(settings=_mock_settings(), kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+
+    assert len(sm._slots) > 1
+    assert all(slot.order_manager._strike_selector is sm._strike_selector for slot in sm._slots)
+    for slot in sm._slots:
+        assert slot.order_manager._strike_selector.get_instrument("NIFTY01DEC2626000CE")["instrument_token"] == 111
+    kite.instruments.assert_called_once_with("NFO")

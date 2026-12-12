@@ -61,6 +61,7 @@ from src.order_manager import OrderManager
 from src.position_sizer import PositionSizer
 from src.state_manager import StateManager
 from src.strategies import BaseStrategy, build_portfolio
+from src.strike_selector import StrikeSelector
 from src.formatting import rs
 
 logger = logging.getLogger(__name__)
@@ -147,6 +148,9 @@ class SessionManager:
             alloc_pct=settings.sizing_alloc_pct,
         )
 
+        # One selector for every strategy: one daily NFO instrument download, not one per strategy
+        self._strike_selector = StrikeSelector(kite=self._kite)
+
         # Build enabled portfolio strategies
         self._strategies: list[BaseStrategy] = build_portfolio(settings)
         self._slots: list[_StrategySlot] = []
@@ -189,6 +193,7 @@ class SessionManager:
                 timeframe_minutes=strat.timeframe_minutes,
                 portfolio_name=settings.portfolio_name,
                 broker_sync=not multi,
+                strike_selector=self._strike_selector,
             )
 
             # Startup reconciliation and recovery for this strategy
@@ -401,6 +406,8 @@ class SessionManager:
         self._intentional_stop = False
         self._recovering_ws = False
         self._consecutive_stale_reconnects = 0
+        # Download the NFO instrument list now, not inside the first entry signal
+        self._strike_selector.get_instruments()
         self._send_morning_briefing()
         threading.Thread(target=self._session_watchdog, name="SessionWatchdog", daemon=True).start()
         self._start_ticker()
