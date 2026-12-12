@@ -648,10 +648,6 @@ class SessionManager:
                     break
                 _time.sleep(1)
 
-    def _market_close_watchdog(self) -> None:
-        """Backward-compatible alias for _session_watchdog."""
-        self._session_watchdog()
-
     def _session_watchdog(self) -> None:
         """
         Continuous background watchdog running during active market session:
