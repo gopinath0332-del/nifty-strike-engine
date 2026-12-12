@@ -263,7 +263,11 @@ def test_session_watchdog_eod_exit_triggers(monkeypatch):
     sm._order_mgr._entry_price = 250.0
     sm._spot = 25300.0
 
-    fake_now = datetime(2026, 11, 19, 15, 0, 5, tzinfo=IST)
+    # Primary order manager belongs to the first portfolio slot, so the EOD
+    # cutoff comes from that strategy's config (not a hardcoded time).
+    eod_str = sm._slots[0].strategy.config.eod_exit_time if sm._slots else sm._s.eod_exit_time
+    eod_hh, eod_mm = map(int, eod_str.split(":"))
+    fake_now = datetime(2026, 11, 19, eod_hh, eod_mm, 5, tzinfo=IST)
     class MockDatetime(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -280,7 +284,7 @@ def test_session_watchdog_eod_exit_triggers(monkeypatch):
 
     sm._order_mgr.handle_exit.assert_called_once()
     call_kwargs = sm._order_mgr.handle_exit.call_args[1]
-    assert "EOD 15:00 Watchdog Exit" in call_kwargs["reason"]
+    assert f"EOD {eod_str} Watchdog Exit" in call_kwargs["reason"]
     assert call_kwargs["candle_time"] == fake_now
 
 

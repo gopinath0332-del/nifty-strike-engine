@@ -43,3 +43,6 @@ data/
 htmlcov/
 *.csv
 .DS_Store
+
+# Claude Code personal overrides
+.claude/settings.local.json

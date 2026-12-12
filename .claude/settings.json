@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(venv/bin/python -m pytest:*)",
+      "Bash(python -m pytest:*)",
+      "Bash(venv/bin/python scripts/run_portfolio_backtest.py:*)",
+      "Bash(venv/bin/python scripts/run_backtest.py:*)",
+      "Bash(venv/bin/python scripts/check_market_holiday.py:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git blame:*)"
+    ],
+    "ask": [
+      "Bash(venv/bin/python scripts/fetch_historical.py:*)",
+      "Bash(venv/bin/python main.py:*)",
+      "Bash(python main.py:*)",
+      "Edit(/config/settings.yml)",
+      "Edit(/src/order_manager.py)",
+      "Edit(/src/session_manager.py)",
+      "Edit(/src/strike_selector.py)",
+      "Edit(/src/kite_auth.py)"
+    ],
+    "deny": [
+      "Read(/.env)",
+      "Edit(/.env)",
+      "Read(/config/serviceAccountKey.json)",
+      "Read(/config/*.json)",
+      "Edit(/config/*.json)",
+      "Edit(/deploy/**)",
+      "Edit(/data/active_position*.json)",
+      "Edit(/data/live_trades.csv)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(*LIVE_ORDER_PLACEMENT=true*)",
+      "Bash(*scripts/auto_login.py*)",
+      "Bash(*scripts/refresh_token.py*)",
+      "Bash(sudo:*)",
+      "Bash(systemctl:*)"
+    ]
+  }
+}

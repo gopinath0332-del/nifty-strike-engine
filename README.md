@@ -14,11 +14,11 @@ Built with **Python**, **Zerodha Kite Connect**, and designed to run headlessly 
 | **Strategy Type** | Options Buying only (CE / PE) |
 | **Timeframe** | 5-minute candles (configured in `config/settings.yml`) |
 | **Trade Frequency** | **Maximum 1 trade per day** (CE **or** PE, never both) |
-| **Contract** | Current-week expiry (rolls to next week if today is expiry day) |
+| **Contract** | Nearest weekly expiry from the live Kite NFO instrument list (rolls to next expiry on expiry day) |
 | **Lot Size** | Fixed **65 units** (1 contract) |
-| **Strike Selection** | ATM ± 1% of NIFTY spot price, rounded to nearest 50 |
+| **Strike Selection** | Black-Scholes target `\|Delta\| ≈ 0.65` (`DELTA` mode, default) or ATM ± 1% of spot (`PREMIUM` mode) |
 | **Trailing Stop-Loss** | Supertrend flip (bear flip exits CE, bull flip exits PE) |
-| **Hard EOD Exit** | **15:00 IST** (all open positions force-closed) |
+| **Hard EOD Exit** | **15:20 IST** for Strategy #1 (per-strategy `eod_exit_time`; all open positions force-closed) |
 | **Entry Cutoff** | **14:45 IST** (no new entries after this time) |
 | **Alerts** | Rich Discord webhook embeds for every event |
 
@@ -40,37 +40,33 @@ AND no_open_position AND trades_today == 0 AND time < 14:45 IST
 
 ```
 nifty-strike-engine/
-├── .env.example                  # Environment template
-├── .gitignore
+├── AGENTS.md / CLAUDE.md         # Guidance for AI coding agents (start here)
 ├── main.py                       # Application entry point
-├── requirements.txt              # Python dependencies
-├── README.md
-├── REQUIREMENT.MD                # Original user requirements
+├── requirements.txt / pytest.ini
+├── .env.example                  # Secrets template (only secrets + LIVE gate live in .env)
 ├── config/
-│   ├── __init__.py
-│   └── settings.py               # Pydantic settings & env validation
+│   ├── settings.py               # Pydantic Settings + per-strategy StrategyConfig
+│   └── settings.yml              # Single source of truth for all tunables & portfolio
 ├── src/
-│   ├── __init__.py
-│   ├── candle_builder.py         # 3-min tick aggregator
-│   ├── indicators.py             # Supertrend, RSI, BB, Traditional Pivots
-│   ├── strike_selector.py        # 1% spot offset + expiry roll logic
-│   ├── signal_engine.py          # State-machine signal evaluator
+│   ├── session_manager.py        # Orchestrator, Kite WebSocket, session watchdog
+│   ├── candle_builder.py         # Tick → N-minute OHLCV aggregator
+│   ├── indicators.py             # Supertrend, RSI, BB, Pivots, etc.
+│   ├── signal_engine.py          # Entry/exit state machine
+│   ├── strike_selector.py        # Delta / premium strike + expiry selection
+│   ├── greeks.py                 # Black-Scholes price & delta
 │   ├── order_manager.py          # Kite REST orders + LIVE gate
-│   ├── discord_notifier.py       # Rich embed Discord notifications
-│   ├── session_manager.py        # Top-level orchestrator & Kite WebSocket
-│   └── kite_auth.py              # Token generation helpers
-├── scripts/
-│   ├── refresh_token.py          # Morning token refresh CLI
-│   └── backfill_candles.py       # Historical candle downloader
-├── tests/
-│   ├── __init__.py
-│   ├── test_strike_selector.py   # Strike rounding & roll tests
-│   ├── test_signal_engine.py     # Signal logic & 1-trade/day tests
-│   └── test_indicators.py        # Indicator correctness tests
-├── deploy/
-│   └── nifty-strike-engine.service # systemd unit for Raspberry Pi 5
-└── pine/
-    └── nifty-options-buying-strategy.pine  # Original reference script
+│   ├── position_sizer.py         # FIXED / DYNAMIC lot sizing
+│   ├── state_manager.py          # Crash-recovery position state
+│   ├── market_calendar.py        # NSE trading days & holidays
+│   ├── discord_notifier.py       # Discord embeds
+│   ├── firestore_service.py      # Trade logging
+│   ├── kite_auth.py / logger.py
+│   └── strategies/               # Portfolio strategy plugins (base, registry, V9, Williams %R CE, Advanced PE)
+├── scripts/                      # Backtests, data fetch, auto-login, ops CLIs
+├── tests/                        # pytest suite (broker/webhooks mocked)
+├── docs/                         # STRATEGY#1-3.md, REQUIREMENT.MD, improvements.md
+├── deploy/                       # systemd units & Pi setup
+└── pine/                         # Original TradingView reference script
 ```
 
 ---
@@ -229,7 +225,7 @@ Now you don't have to touch anything while playing badminton—the bot logs in a
 | Control | Description |
 |---|---|
 | `LIVE_ORDER_PLACEMENT=false` | Default mode. All indicators, signals, and Discord alerts run in real-time, but **zero orders are sent to the exchange**. |
-| `MAX_TRADES_PER_DAY=1` | Hard stop after **1 filled trade** (CE or PE). No re-entry allowed that day, even if conditions match again. |
-| `ENTRY_CUTOFF_TIME=14:45` | No new trades entered after 14:45 IST to avoid late-day chop. |
-| `EOD_EXIT_TIME=15:00` | Mandatory hard exit — all open positions force-closed at 15:00 IST. |
-| Expiry Auto-Roll | If today is Thursday (weekly expiry), automatically trades **next week's contract** to avoid last-hour expiry zeroing risk. |
+| `trade.max_trades_per_day: 1` | Hard stop after **1 filled trade** (CE or PE). No re-entry allowed that day, even if conditions match again. |
+| `timing.entry_cutoff_time: "14:45"` | No new trades entered after 14:45 IST to avoid late-day chop. |
+| `timing.eod_exit_time: "15:20"` | Mandatory hard exit — all open positions force-closed at the strategy's EOD time (15:20 IST for Strategy #1, 15:10 for Strategy #2), enforced by a background watchdog. |
+| Expiry Auto-Roll | If today is the weekly expiry day (per the Kite instrument list), automatically trades **the next expiry's contract** to avoid last-hour expiry zeroing risk. |

@@ -1,30 +1,49 @@
 # AGENTS.md — Nifty Strike Engine
 
-Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
+Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) working in this repository.
+`CLAUDE.md` imports this file. Keep this file as the single source of agent guidance.
+
+> **This engine can place real-money orders.** Read §3 (Safety) before changing anything in `src/`, `config/`, or `deploy/`.
 
 ---
 
 ## 1. Project Overview & Architecture
 
-**Nifty Strike Engine** is an algorithmic options-buying engine for **NIFTY 50 Index Options (NFO)** written in Python using **Zerodha Kite Connect**, designed for headless production execution on a **Raspberry Pi 5** (`deploy/nifty-strike-engine.service`).
+**Nifty Strike Engine** is an algorithmic options-**buying** engine for **NIFTY 50 Index Options (NFO)**. It is written in Python on **Zerodha Kite Connect** and runs headless in production on a **Raspberry Pi 5** (systemd: `deploy/nifty-strike-engine.service`). The repo is a Python port of a TradingView Pine Script strategy (`pine/`). The engine now runs a **multi-strategy portfolio** that shares one market feed and one capital pool.
 
 ### Core Runtime Flow
-1. [`main.py`](main.py) loads [`config/settings.py`](config/settings.py), initializes logging, and starts [`SessionManager`](src/session_manager.py).
-2. [`SessionManager`](src/session_manager.py) checks NSE market hours/holidays ([`market_calendar.py`](src/market_calendar.py)), backfills warmup candles, and streams live ticks via Kite WebSocket.
-3. [`CandleBuilder`](src/candle_builder.py) aggregates ticks into 5-minute OHLCV candles.
-4. [`indicators.py`](src/indicators.py) computes Supertrend, RSI, Bollinger Bands, and Traditional Pivots (`apply_all`).
-5. [`SignalEngine`](src/signal_engine.py) evaluates entry/exit state-machine rules (max 1 trade/day, CE or PE, never both).
-6. [`StrikeSelector`](src/strike_selector.py) & [`greeks.py`](src/greeks.py) select the option contract (Black-Scholes `|Delta|` target or 1%-of-spot fallback, with Thursday expiry rollover).
-7. [`OrderManager`](src/order_manager.py) & [`PositionSizer`](src/position_sizer.py) handle order placement/simulation, margin checks, and lot sizing.
-8. [`StateManager`](src/state_manager.py) persists open position state for crash recovery; [`DiscordNotifier`](src/discord_notifier.py) and [`FirestoreService`](src/firestore_service.py) handle alerts and trade logging.
+1. [`main.py`](main.py) loads settings ([`config/settings.py`](config/settings.py) ← `config/settings.yml` + `.env`), sets up logging, and starts [`SessionManager`](src/session_manager.py).
+2. [`SessionManager`](src/session_manager.py) checks NSE trading days and hours ([`market_calendar.py`](src/market_calendar.py)), backfills warmup candles, streams ticks over the Kite WebSocket, and runs a background **session watchdog** (hard EOD exit, stale-feed recovery, 15:30 market close).
+3. [`build_portfolio()`](src/strategies/registry.py) creates every `enabled` strategy from `portfolio.strategies`. Each strategy gets a `_StrategySlot` with its own timeframe [`CandleBuilder`](src/candle_builder.py), `OrderManager`, and state file.
+4. On each closed candle, a strategy's `compute_indicators()` (built on [`indicators.py`](src/indicators.py)) and `evaluate()` produce a `SignalResult` ([`signal_engine.py`](src/signal_engine.py)).
+5. [`StrikeSelector`](src/strike_selector.py) and [`greeks.py`](src/greeks.py) pick the contract: Black-Scholes `|Delta|` target, or PREMIUM mode (1% of spot). **Expiries come from the live Kite NFO instrument list.** The `get_expiry()` helper is legacy and assumes Thursday expiries, so do not use it for new code.
+6. [`OrderManager`](src/order_manager.py) and [`PositionSizer`](src/position_sizer.py) place or simulate orders, check margin, and size lots.
+7. [`StateManager`](src/state_manager.py) persists open positions to `data/active_position_<strategy_id>.json` for crash recovery. [`DiscordNotifier`](src/discord_notifier.py) sends alerts and [`FirestoreService`](src/firestore_service.py) logs trades.
+
+### Strategy Plugin Layer (`src/strategies/`)
+| File | Role |
+|---|---|
+| [`base.py`](src/strategies/base.py) | `BaseStrategy` ABC: `compute_indicators`, `evaluate`, `on_entry_filled`, `on_exit_filled`, `restore_state`, optional `on_option_tick` (tick-level SL/TSL) |
+| [`registry.py`](src/strategies/registry.py) | `_STRATEGY_REGISTRY` maps both `id` and `name` to the class. `create_strategy`, `build_portfolio` |
+| [`base_v9.py`](src/strategies/base_v9.py) | `strategy_1` / `NIFTY_OPTIONS_BUY_V9`: 5m Supertrend + RSI + BB + Pivot R1/S1 breakout, CE or PE |
+| [`williams_r_ce.py`](src/strategies/williams_r_ce.py) | `strategy_2` / `WILLIAMS_R_CE_V1`: 3m CE-only, Williams %R, tick-level stepped trailing stop |
+| [`advanced_pe.py`](src/strategies/advanced_pe.py) | `strategy_3` / `ADVANCED_PE_V1`: 5m PE-only, EMA200/CCI/CPR filters (currently `enabled: false`) |
+
+**To add a strategy:**
+1. Subclass `BaseStrategy` in `src/strategies/<name>.py` and read tunables from `self.config.params`.
+2. Register it under both its `id` and `name` in `registry.py`, and export it from `src/strategies/__init__.py`.
+3. Add a `portfolio.strategies` entry in `config/settings.yml` (validated by `StrategyConfig`) with `enabled: false` until the user approves.
+4. Add `tests/test_<name>_strategy.py`.
+5. Document the rules in a new `docs/STRATEGY#N.md`.
 
 ---
 
 ## 2. Configuration & Production Baseline
 
-- **`config/settings.yml` is the single source of truth** for all strategy, indicator, timing, strike-selection, and sizing parameters.
-- **Never hardcode** indicator periods, thresholds, lot sizes, or cutoff times in `src/` or `scripts/`. Always read from `Settings` (`get_settings()`).
-- **Keep production values in `config/settings.yml`**. If you temporarily test alternative parameters for a backtest experiment, restore `config/settings.yml` to the production baseline immediately afterward.
+- **`config/settings.yml` is the single source of truth** for strategy, indicator, timing, strike-selection, sizing, and portfolio parameters. `.env` holds **only** secrets and the live-trading gate (see `.env.example`).
+- **Never hardcode** indicator periods, thresholds, lot sizes, or cutoff times in `src/` or `scripts/`. Read them from `get_settings()` or a strategy's `StrategyConfig` / `params`.
+- Per-strategy values in `portfolio.strategies[*]` (`timeframe_minutes`, `eod_exit_time`, `skip_first_candle`, `params`, …) **override** the global `timing`/`indicators` values for that strategy.
+- **Keep production values in `config/settings.yml`.** If you change parameters for a backtest experiment, restore the production baseline straight after (check with `git diff config/settings.yml`).
 
 ### Production Baseline (`config/settings.yml`)
 | Category | Parameter | Production Value |
@@ -33,49 +52,93 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
 | **Trade** | `trade.lot_size` / `max_trades_per_day` / `product` | `65` / `1` / `"NRML"` |
 | **Strike** | `strike_selection.mode` / `target_delta` | `DELTA` / `0.65` |
 | **Supertrend** | `atr_period` / `factor` / `buffer_points` | `10` / `3.0` / `0.0` |
-| **RSI** | `length` / `ce_threshold` / `pe_threshold` | `14` / `70` / `30` |
+| **RSI** | `length` (entry thresholds 70 / 30 are currently hardcoded in `src/signal_engine.py`, a known exception) | `14` |
 | **Bollinger Bands** | `length` / `multiplier` | `20` / `2.0` |
 | **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:20"` |
-| **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `true` / `250` |
+| **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `false` / `250` |
 | **Sizing** | `sizing.mode` | `FIXED` |
+| **Portfolio** | enabled strategies | `strategy_1` (5m, EOD 15:20), `strategy_2` (3m, EOD 15:10); `strategy_3` disabled |
 
 ---
 
-## 3. Safety & Autonomous ("Turbo Mode") Guardrails
+## 3. Safety Guardrails (apply in every mode, including autonomous runs)
 
-1. **Live Trading Safety:** NEVER set `LIVE_ORDER_PLACEMENT=true`, and NEVER modify `.env`, `config/serviceAccountKey.json`, or anything under `deploy/` without explicit user approval.
-2. **Git Policy:** NEVER run `git commit` or `git push`. Read-only git commands (`git status`, `git diff`, `git log`) are allowed.
-3. **Preserve Production Data:** When running experimental backtests or downloading multi-year data, pass `--tag` / `--out-file` so default 2026 production datasets and reports are not overwritten.
-4. **Ask Before Major Changes:** If a requested change impacts live order execution, risk limits, broker auth, or production `settings.yml` defaults, confirm with the user before applying.
-
----
-
-## 4. Verification & Documentation Rules
-
-- **Mandatory Test Gate:** After any edit to `src/`, `config/`, or `tests/`, run the full unit test suite and verify all tests pass:
-  ```powershell
-  python -m pytest tests/ -v
-  ```
-- **Keep Docs in Sync:** Whenever CLI flags, `config/settings.yml` keys, or core strategy/runtime behavior change, update [`README.md`](README.md) and relevant files in `docs/` (`docs/STRATEGY.md`, `docs/REQUIREMENT.MD`, `docs/improvements.md`) to match.
+1. **Live trading:** NEVER set `LIVE_ORDER_PLACEMENT=true`. Without explicit user approval, NEVER modify or read `.env`, `config/serviceAccountKey.json`, or anything under `deploy/`.
+2. **Git:** NEVER run `git commit`, `git push`, `git reset --hard`, or other history-rewriting commands. Read-only git (`status`, `diff`, `log`, `show`, `blame`) is fine.
+3. **Production data:** `data/` is git-ignored, so it is not recoverable from git. For experimental backtests or multi-year downloads, always pass `--tag` / `--out-file` so the default `*_2026.*` datasets and reports are not overwritten. Never delete or rewrite `data/active_position*.json` (per-strategy live state, e.g. `active_position_strategy_1.json`) or `data/live_trades.csv`.
+4. **Ask before major changes:** Confirm with the user before any change that affects live order execution (`order_manager.py`, `session_manager.py` watchdog/exits, `strike_selector.py`), risk limits, broker auth (`kite_auth.py`, `scripts/auto_login.py`), enabling a strategy, or production `settings.yml` values.
+5. **No network side effects in tests:** Tests must mock Kite, Discord, and Firestore. Never call real broker or webhook endpoints during development.
 
 ---
 
-## 5. Backtesting & Historical Data Commands
+## 4. Development Workflow
 
-- **Fetch Historical Candles:**
-  ```powershell
-  python scripts/fetch_historical.py --interval 5minute --start-date 2021-11-15 --end-date 2026-11-29 --out-file data/nifty_5minute_5yr.csv
-  ```
-- **Run Main V9 Backtest** (respects `sizing.mode` in `config/settings.yml`):
-  ```powershell
-  # Default (BOTH legs, 2026 dataset)
-  python scripts/run_backtest.py
+### Environment
+- Python 3.10+ (the local venv is `venv/`). Use `venv/bin/python` (macOS/Linux/Pi) or `.\venv\Scripts\python.exe` (Windows).
+- Run everything **from the repo root**. Tests and scripts use relative paths such as `config/settings.yml` and `data/`.
+- Install dependencies: `venv/bin/pip install -r requirements.txt`
 
-  # Single leg (CE or PE) on 5-year dataset
-  python scripts/run_backtest.py --leg CE --data-file data/nifty_5minute_5yr.csv --start-date 2021-11-29 --tag 5yr
+### Mandatory Test Gate
+After **any** edit to `src/`, `config/`, `scripts/`, or `tests/`, run the full suite and make sure it passes:
+```bash
+venv/bin/python -m pytest tests/ -q
+```
+Gotchas:
+- Several tests (`test_settings_yaml.py`, `test_session_manager.py`) load the **real** `config/settings.yml`. If you change a production value, update those assertions. Prefer reading expected values from config over hardcoding times.
+- `SessionManager` exposes the first portfolio slot's order manager as `_order_mgr`. That slot's `eod_exit_time` (not the global one) drives the watchdog.
+- Time-dependent tests patch `src.session_manager.datetime` and use `IST` (`Asia/Kolkata`) tz-aware datetimes. Always keep datetimes tz-aware in IST.
+
+### Conventions
+- `from __future__ import annotations`, type hints, and a module docstring header (`"""\nsrc/x.py\n===\n..."""`) in every module.
+- Use the `logging` module (`logging.getLogger(__name__)`), never `print`, in `src/`. Scripts may print reports.
+- Scripts add the repo root to `sys.path` and import from `src.` / `config.`.
+
+### Keep Docs in Sync
+When CLI flags, `config/settings.yml` keys, or core strategy/runtime behaviour change, update [`README.md`](README.md) and the relevant `docs/` file:
+- [`docs/STRATEGY#1.md`](docs/STRATEGY%231.md), [`docs/STRATEGY#2.md`](docs/STRATEGY%232.md), and [`docs/STRATEGY#3.md`](docs/STRATEGY%233.md): per-strategy rules
+- [`docs/REQUIREMENT.MD`](docs/REQUIREMENT.MD): original requirements
+- [`docs/improvements.md`](docs/improvements.md): roadmap and status
+
+---
+
+## 5. Backtesting & Historical Data
+
+All of these need a valid Kite token only for **fetching** data. Backtests run offline on CSVs in `data/`.
+
+- **Fetch historical candles** (needs `.env` credentials, so ask the user first):
+  ```bash
+  venv/bin/python scripts/fetch_historical.py --interval 5minute --start-date 2021-11-15 --end-date 2026-11-29 --out-file data/nifty_5minute_5yr.csv
   ```
-  Use `--compounding` to override `sizing.mode: FIXED` for dynamic lot-sizing experiments.
-- **Other Research Scripts:**
-  - `scripts/backtest_delta_selection.py` — Delta strike-selection comparison
-  - `scripts/run_range_breakout_backtest.py` — 10-min range breakout (long)
-  - `scripts/run_range_breakout_short_backtest.py` — 10-min range breakout (short)
+- **Portfolio backtest** (main research tool; respects `enabled` and `sizing.mode`):
+  ```bash
+  venv/bin/python scripts/run_portfolio_backtest.py                       # all enabled strategies, data/nifty_5minute_2026.csv
+  venv/bin/python scripts/run_portfolio_backtest.py --strategy strategy_2 --tag s2_test
+  venv/bin/python scripts/run_portfolio_backtest.py --data-file data/nifty_5minute_from2020.csv \
+      --tf-data 3:data/nifty_3minute_from2020.csv --start-date 2021-01-01 --tag from2020
+  ```
+  Flags: `--data-file`, `--tf-data TF:PATH` (repeatable), `--start-date`, `--end-date`, `--strategy`, `--leg {BOTH,CE,PE}`, `--compounding`, `--initial-capital`, `--alloc-pct`, `--max-lots`, `--slippage-pct`, `--tag` (default `2026`; **always set a custom tag for experiments**).
+  Outputs: `data/portfolio_backtest_trades_<tag>.csv` and `data/portfolio_backtest_report_<tag>.html`.
+- **Legacy single-strategy V9 backtest** (2026 dataset only; compounding on by default):
+  ```bash
+  venv/bin/python scripts/run_backtest.py [--no-compounding] [--initial-capital N] [--alloc-pct F] [--max-lots N] [--slippage-pts F] [--no-charges]
+  ```
+- **Other research scripts:** `backtest_delta_selection.py` (delta strike comparison), `run_range_breakout_backtest.py` / `run_range_breakout_short_backtest.py` (10-min range breakout), `run_positional_backtest.py`, `run_banknifty_backtest.py`, `compare_timeframes.py`, `compare_nifty_banknifty.py`, `generate_html_report.py --csv … --output …`.
+- **Ops helpers:** `check_market_holiday.py` (NSE calendar), `auto_login.py` / `refresh_token.py` (daily token, which touches `.env`, so ask first), `backfill_candles.py`.
+
+---
+
+## 6. Repository Map
+
+```
+main.py                 entry point
+config/settings.py      pydantic Settings + StrategyConfig; parses settings.yml
+config/settings.yml     ALL tunables (single source of truth)
+src/                    runtime engine (see §1)
+src/strategies/         portfolio strategy plugins (see §1)
+scripts/                backtests, data fetch, auth, ops CLIs
+tests/                  pytest suite (mocks Kite/Discord/Firestore)
+docs/                   strategy specs, requirements, roadmap
+pine/                   original TradingView Pine Script (reference only)
+deploy/                 systemd units + Pi setup (do not edit without approval)
+data/, logs/            git-ignored runtime data, datasets, reports, state
+```
