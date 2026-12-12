@@ -913,13 +913,12 @@ class SessionManager:
         # Blocking call — runs the event loop internally
         self._ticker.connect(threaded=False)
 
-    def _resolve_option_token(self, symbol: str) -> int | None:
+    def _resolve_option_token(self, om: OrderManager, symbol: str) -> int | None:
         """Resolve NFO instrument_token for an option tradingsymbol."""
         try:
-            if hasattr(self, "_strike_selector") and self._strike_selector is not None:
-                inst = self._strike_selector.get_instrument(symbol)
-                if inst and inst.get("instrument_token"):
-                    return int(inst["instrument_token"])
+            inst = om._strike_selector.get_instrument(symbol)
+            if inst and inst.get("instrument_token"):
+                return int(inst["instrument_token"])
         except Exception as exc:
             logger.debug("Could not resolve instrument_token for %s: %s", symbol, exc)
         return None
@@ -938,7 +937,7 @@ class SessionManager:
                 if tsl is not None and not tsl.is_active and om.entry_price:
                     tsl.reset(om.entry_price)
                 if tsl is not None:
-                    tok = self._resolve_option_token(om.open_symbol)
+                    tok = self._resolve_option_token(om, om.open_symbol)
                     if tok is not None:
                         new_map.setdefault(tok, []).append(slot)
             else:

@@ -234,3 +234,23 @@ def test_production_rsi_thresholds_reach_portfolio() -> None:
         exp_ob = float(cfg.params.get("rsi_overbought", data["rsi_overbought"]))
         exp_os = float(cfg.params.get("rsi_oversold", data["rsi_oversold"]))
         assert (eng.rsi_overbought, eng.rsi_oversold) == (exp_ob, exp_os)
+
+
+def test_live_session_subscribes_open_option_token() -> None:
+    """The option's ticks must reach on_option_tick, or the SL/TSL never fires live."""
+    from unittest.mock import MagicMock
+
+    from src.session_manager import SessionManager, _StrategySlot
+
+    s = _make_strategy()
+    s.on_entry_filled("CE")  # live path: OrderManager fills, SessionManager arms the stop
+    om = MagicMock(open_symbol="NIFTY16DEC2625900CE", entry_price=200.0)
+    om._strike_selector.get_instrument.return_value = {"instrument_token": 12345}
+    sm = SessionManager.__new__(SessionManager)
+    sm._slots = [_StrategySlot(strategy=s, order_manager=om, state_manager=None, timeframe_minutes=3)]
+    sm._option_tokens, sm._ticker = {}, None
+
+    sm._sync_option_subscriptions()
+
+    assert sm._option_tokens == {12345: sm._slots}
+    assert s.on_option_tick(174.0) == (True, "Stop Loss (-13%)")
