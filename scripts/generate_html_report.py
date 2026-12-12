@@ -74,7 +74,7 @@ def generate_report(
     target_html = html_path or HTML_PATH
 
     if not os.path.exists(csv_to_use):
-        print(f"Error: Neither {CSV_PATH} nor {alt_csv} found. Please run scripts/run_backtest.py first.")
+        print(f"Error: Neither {CSV_PATH} nor {alt_csv} found. Pass --csv with a trade log, e.g. from scripts/run_portfolio_backtest.py.")
         return
 
     df = pd.read_csv(csv_to_use)

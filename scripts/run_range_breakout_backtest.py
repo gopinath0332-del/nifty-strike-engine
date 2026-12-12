@@ -222,7 +222,7 @@ def run_range_breakout_backtest(
     print(f"Exit Reasons         : {exit_reasons}")
     print("=" * 70)
 
-    # Dynamic Position Sizing Simulation (same as run_backtest.py)
+    # Dynamic Position Sizing Simulation
     print("\n" + "=" * 70)
     print(f"  CAPITAL-COMPOUNDING DYNAMIC LOT SIMULATION (Initial: ₹{initial_capital:,.0f}, Alloc: {alloc_pct*100:.0f}%)")
     print("=" * 70)

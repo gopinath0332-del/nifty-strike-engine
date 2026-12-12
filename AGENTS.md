@@ -123,10 +123,6 @@ All of these need a valid Kite token only for **fetching** data. Backtests run o
   `--shared-wallet` replays all strategies' trades in time order against **one cash pool**. Each open position locks `premium × qty` until it exits, entries are sized from free cash (dynamic lots with `--compounding`, else `sizing.base_lots`), and unaffordable trades are skipped and logged to `data/portfolio_backtest_skipped_<tag>.csv`. Prefer it over plain `--compounding`, which sizes overlapping trades as if each had the full equity and processes them in exit order (look-ahead).
   **Shared wallet ≠ compounding:** `--shared-wallet` alone trades `sizing.base_lots` (1 lot) from one cash pool. Add `--compounding` only when dynamic lot sizing is explicitly requested.
   **Charges are always included and shown:** every P&L figure is net of brokerage, STT, exchange, SEBI, stamp duty, GST (`PositionSizer.calculate_options_charges`) and slippage (`backtest.slippage_pct` in `settings.yml`, default **0.5% of premium per side**; `--slippage-pct` overrides, and `--slippage-pct 0` falls back to 1 pt round trip). The trade CSV carries `gross_pnl`, `fixed_charges`, `fixed_slippage` and per-component `chg_*` columns (`dyn_chg_*` for dynamic quantities). Each HTML report has a "Charges & Costs" section, and the console summary prints the breakdown. Keep both when changing the report or backtest.
-- **Legacy single-strategy V9 backtest** (2026 dataset only; compounding on by default):
-  ```bash
-  venv/bin/python scripts/run_backtest.py [--no-compounding] [--initial-capital N] [--alloc-pct F] [--max-lots N] [--slippage-pts F] [--no-charges]
-  ```
 - **Other research scripts:** `backtest_delta_selection.py` (delta strike comparison), `run_range_breakout_backtest.py` / `run_range_breakout_short_backtest.py` (10-min range breakout), `run_positional_backtest.py`, `run_banknifty_backtest.py`, `compare_timeframes.py`, `compare_nifty_banknifty.py`, `generate_html_report.py --csv … --output …`.
 - **Ops helpers:** `check_market_holiday.py` (NSE calendar), `auto_login.py` / `refresh_token.py` (daily token, which touches `.env`, so ask first), `backfill_candles.py`.
 

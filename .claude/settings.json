@@ -5,7 +5,6 @@
       "Bash(venv/bin/python -m pytest:*)",
       "Bash(python -m pytest:*)",
       "Bash(venv/bin/python scripts/run_portfolio_backtest.py:*)",
-      "Bash(venv/bin/python scripts/run_backtest.py:*)",
       "Bash(venv/bin/python scripts/check_market_holiday.py:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
