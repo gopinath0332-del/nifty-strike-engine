@@ -110,7 +110,7 @@ def test_morning_briefing_embed_format():
         assert embed["title"] == "🛡️ Nifty Strike Engine — System Armed & Ready"
         field_dict = {f["name"]: f["value"] for f in embed["fields"]}
         assert "tql221" in field_dict["Broker Auth"]
-        assert "125,000.50" in field_dict["Cash Available"]
+        assert "₹1,25,000.50" in field_dict["Cash Available"]  # Indian grouping
         assert "24,520.00" in field_dict["Daily Pivots"]
         assert "5m Candle Builder Armed" in field_dict["Execution Parameters"]
 

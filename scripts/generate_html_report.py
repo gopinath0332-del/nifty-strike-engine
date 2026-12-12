@@ -35,6 +35,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from config.settings import get_settings
+from src.formatting import rs
 
 CSV_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "backtest_trades_2026.csv")
 HTML_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "backtest_report_2026.html")
@@ -232,7 +233,7 @@ def generate_report(
                 <td>{ev_row['date']}</td>
                 <td><span class="badge {badge_cls}">{act}</span></td>
                 <td>{int(ev_row['dynamic_lots'])} ({int(ev_row['dynamic_qty'])} qty)</td>
-                <td>₹{float(ev_row['capital_before']):,.2f}</td>
+                <td>{rs(float(ev_row['capital_before']), 2)}</td>
             </tr>
             """)
     else:
@@ -307,8 +308,8 @@ def generate_report(
             </div>
             <div class="yr-bar-group">
                 <div class="yr-bar-labels">
-                    <span class="profit">₹ {gross_profit:,.2f}</span>
-                    <span class="loss">- ₹ {gross_loss:,.2f}</span>
+                    <span class="profit">{rs(gross_profit, 2)}</span>
+                    <span class="loss">- {rs(gross_loss, 2)}</span>
                 </div>
                 <div class="yr-bar-track">
                     <div class="yr-bar-profit" style="width:{prof_pct:.1f}%"></div>
@@ -352,7 +353,7 @@ def generate_report(
                     bg = "rgba(148, 163, 184, 0.14)"
                 cells_html.append(
                     f'<div class="hm-cell" style="background:{bg};" '
-                    f'title="{yr} {m_name}: ₹{cpnl:+,.2f} ({ctrades} trades, {cwr:.1f}% win)"></div>'
+                    f'title="{yr} {m_name}: {rs(cpnl, 2, sign=True)} ({ctrades} trades, {cwr:.1f}% win)"></div>'
                 )
         heatmap_rows_html.append(f"""
         <div class="hm-row">
@@ -375,8 +376,8 @@ def generate_report(
                 <td>{row['trades']}</td>
                 <td>{row['win_rate']}%</td>
                 <td>{row['avg_lots']:.2f}</td>
-                <td class="{cls}">₹{pnl:+,.2f}</td>
-                <td class="{dcls}">₹{dpnl:+,.2f}</td>
+                <td class="{cls}">{rs(pnl, 2, sign=True)}</td>
+                <td class="{dcls}">{rs(dpnl, 2, sign=True)}</td>
             </tr>
             """)
         else:
@@ -385,7 +386,7 @@ def generate_report(
                 <td><strong>{row['month']}</strong></td>
                 <td>{row['trades']}</td>
                 <td>{row['win_rate']}%</td>
-                <td class="{cls}">₹{pnl:+,.2f}</td>
+                <td class="{cls}">{rs(pnl, 2, sign=True)}</td>
             </tr>
             """)
 
@@ -409,7 +410,7 @@ def generate_report(
             <td>{int(r['trades'])}</td>
             <td>{r['win_rate']}%</td>
             <td>{int(r['wins'])}W / {int(r['losses'])}L</td>
-            <td class="{cls}">₹{pnl:+,.2f}</td>
+            <td class="{cls}">{rs(pnl, 2, sign=True)}</td>
         </tr>
         """)
 
@@ -430,7 +431,7 @@ def generate_report(
             <td><strong>{r['time_slot']}</strong></td>
             <td>{int(r['trades'])}</td>
             <td>{r['win_rate']}%</td>
-            <td class="{cls}">₹{pnl:+,.2f}</td>
+            <td class="{cls}">{rs(pnl, 2, sign=True)}</td>
         </tr>
         """)
 
@@ -453,7 +454,7 @@ def generate_report(
             <td>{int(r['trades'])}</td>
             <td>{r['win_rate']}%</td>
             <td>{int(r['wins'])}W / {int(r['losses'])}L</td>
-            <td class="{cls}">₹{pnl:+,.2f}</td>
+            <td class="{cls}">{rs(pnl, 2, sign=True)}</td>
         </tr>
         """)
 
@@ -519,9 +520,9 @@ def generate_report(
                 <td>{s_trades} <span style="color:var(--text-muted);font-size:11px;">({s_ce} CE / {s_pe} PE)</span></td>
                 <td><strong>{s_wr:.1f}%</strong> <span style="color:var(--text-muted);font-size:11px;">({s_wins}W/{s_losses}L)</span></td>
                 <td>{s_pf}</td>
-                <td><span class="profit">₹{s_avg_w:,.0f}</span> / <span class="loss">₹{s_avg_l:,.0f}</span></td>
-                <td class="loss">₹{abs(s_dd):,.2f} <span style="font-size:11px; color:var(--text-muted);">({s_dd_pct:.2f}%)</span></td>
-                <td class="{s_cls}"><strong>₹{s_pnl:+,.2f}</strong></td>
+                <td><span class="profit">{rs(s_avg_w, 0)}</span> / <span class="loss">{rs(s_avg_l, 0)}</span></td>
+                <td class="loss">{rs(abs(s_dd), 2)} <span style="font-size:11px; color:var(--text-muted);">({s_dd_pct:.2f}%)</span></td>
+                <td class="{s_cls}"><strong>{rs(s_pnl, 2, sign=True)}</strong></td>
                 <td><strong>{s_contrib:+.1f}%</strong></td>
             </tr>
             """)
@@ -611,7 +612,7 @@ def generate_report(
     for i, row in df.iterrows():
         pnl = row["pnl"]
         pnl_class = "profit" if pnl > 0 else "loss"
-        pnl_badge = f'<span class="badge {pnl_class}">₹{pnl:+,.2f}</span>'
+        pnl_badge = f'<span class="badge {pnl_class}">{rs(pnl, 2, sign=True)}</span>'
         type_badge = f'<span class="badge badge-{row["option_type"].lower()}">{row["option_type"]}</span>'
 
         entry_time_str = str(row["entry_time"]).split(" ")[-1][:5]
@@ -625,7 +626,7 @@ def generate_report(
         if has_dynamic:
             dpnl = float(row["dynamic_pnl"])
             dpnl_cls = "profit" if dpnl > 0 else "loss"
-            dpnl_badge = f'<span class="badge {dpnl_cls}">₹{dpnl:+,.2f}</span>'
+            dpnl_badge = f'<span class="badge {dpnl_cls}">{rs(dpnl, 2, sign=True)}</span>'
             lots_val = int(row["dynamic_lots"])
             qty_val = int(row["dynamic_qty"])
             cap_before = float(row["capital_before"])
@@ -646,16 +647,16 @@ def generate_report(
                 <td><span class="dur-tag">{dur_mins}m</span></td>
                 <td>{type_badge}</td>
                 <td><strong>{row['symbol']}</strong></td>
-                <td>₹{row['entry_spot']:,.1f}</td>
+                <td>{rs(row['entry_spot'], 1)}</td>
                 <td>₹{row['est_entry_prem']:.1f}</td>
                 <td>₹{row['est_exit_prem']:.1f}</td>
                 <td><strong>{lots_val}</strong> <span style="color:var(--text-muted); font-size:11px;">({qty_val})</span></td>
-                <td>₹{cap_before:,.2f}</td>
-                <td>₹{dyn_margin:,.2f}</td>
-                <td class="loss">-₹{dyn_cost:,.2f}</td>
+                <td>{rs(cap_before, 2)}</td>
+                <td>{rs(dyn_margin, 2)}</td>
+                <td class="loss">-{rs(dyn_cost, 2)}</td>
                 <td>{pnl_badge}</td>
                 <td>{dpnl_badge}</td>
-                <td><strong>₹{dyn_eq:,.2f}</strong></td>
+                <td><strong>{rs(dyn_eq, 2)}</strong></td>
                 <td>{act_html}</td>
                 <td><span class="reason-tag">{row['exit_reason']}</span></td>
             </tr>
@@ -671,13 +672,13 @@ def generate_report(
                 <td><span class="dur-tag">{dur_mins}m</span></td>
                 <td>{type_badge}</td>
                 <td><strong>{row['symbol']}</strong></td>
-                <td>₹{row['entry_spot']:,.1f}</td>
+                <td>{rs(row['entry_spot'], 1)}</td>
                 <td>₹{row['est_entry_prem']:.1f}</td>
                 <td>₹{row['est_exit_prem']:.1f}</td>
-                <td>₹{row['margin_used']:,.2f}</td>
-                <td>₹{float(row.get('gross_pnl', pnl)):+,.2f}</td>
-                <td class="loss">-₹{float(row.get('fixed_charges', 0.0)):,.2f}</td>
-                <td class="loss">-₹{float(row.get('fixed_slippage', 0.0)):,.2f}</td>
+                <td>{rs(row['margin_used'], 2)}</td>
+                <td>{rs(float(row.get('gross_pnl', pnl)), 2, sign=True)}</td>
+                <td class="loss">-{rs(float(row.get('fixed_charges', 0.0)), 2)}</td>
+                <td class="loss">-{rs(float(row.get('fixed_slippage', 0.0)), 2)}</td>
                 <td>{pnl_badge}</td>
                 <td><span class="reason-tag">{row['exit_reason']}</span></td>
             </tr>
@@ -687,17 +688,17 @@ def generate_report(
     if has_dynamic:
         dynamic_section_html = f"""
     <!-- SECTION 1B: Dynamic Lot Sizing & Compounding Intelligence -->
-    <div class="section-header">🚀 Dynamic Lot Sizing &amp; Capital Compounding (Initial Capital: ₹{dyn_initial_cap:,.0f})</div>
+    <div class="section-header">🚀 Dynamic Lot Sizing &amp; Capital Compounding (Initial Capital: {rs(dyn_initial_cap, 0)})</div>
     <div class="grid-cards">
         <div class="card">
             <div class="card-label">Dynamic Final Equity</div>
-            <div class="card-val profit">₹{dyn_final_equity:,.2f}</div>
-            <div class="card-sub">Initial: ₹{dyn_initial_cap:,.0f} • ROI: <strong class="profit">{dyn_roi_pct:+.1f}%</strong></div>
+            <div class="card-val profit">{rs(dyn_final_equity, 2)}</div>
+            <div class="card-sub">Initial: {rs(dyn_initial_cap, 0)} • ROI: <strong class="profit">{dyn_roi_pct:+.1f}%</strong></div>
         </div>
         <div class="card">
             <div class="card-label">Dynamic Net P&amp;L vs Fixed 1-Lot</div>
-            <div class="card-val profit">₹{dyn_net_pnl:+,.2f}</div>
-            <div class="card-sub">1-Lot P&amp;L: ₹{total_pnl:+,.2f} (<strong class="profit">{dyn_uplift_pct:+.1f}% uplift</strong>)</div>
+            <div class="card-val profit">{rs(dyn_net_pnl, 2, sign=True)}</div>
+            <div class="card-sub">1-Lot P&amp;L: {rs(total_pnl, 2, sign=True)} (<strong class="profit">{dyn_uplift_pct:+.1f}% uplift</strong>)</div>
         </div>
         <div class="card">
             <div class="card-label">Lot Size Range &amp; Average</div>
@@ -706,13 +707,13 @@ def generate_report(
         </div>
         <div class="card">
             <div class="card-label">Dynamic Max Drawdown</div>
-            <div class="card-val" style="color:var(--red);">₹{dyn_max_dd_inr:,.2f}</div>
-            <div class="card-sub"><strong>{dyn_max_dd_pct:.2f}%</strong> of Peak Equity • Fixed DD: ₹{max_drawdown:,.2f}</div>
+            <div class="card-val" style="color:var(--red);">{rs(dyn_max_dd_inr, 2)}</div>
+            <div class="card-sub"><strong>{dyn_max_dd_pct:.2f}%</strong> of Peak Equity • Fixed DD: {rs(max_drawdown, 2)}</div>
         </div>
         <div class="card">
             <div class="card-label">Brokerage, Taxes &amp; Slippage</div>
-            <div class="card-val" style="color:var(--amber);">-₹{dyn_total_charges + dyn_total_slip:,.2f}</div>
-            <div class="card-sub">Charges: ₹{dyn_total_charges:,.0f} | Slip: ₹{dyn_total_slip:,.0f} (Gross: ₹{dyn_gross_pnl:+,.0f})</div>
+            <div class="card-val" style="color:var(--amber);">-{rs(dyn_total_charges + dyn_total_slip, 2)}</div>
+            <div class="card-sub">Charges: {rs(dyn_total_charges, 0)} | Slip: {rs(dyn_total_slip, 0)} (Gross: {rs(dyn_gross_pnl, 0, sign=True)})</div>
         </div>
     </div>
 
@@ -840,17 +841,17 @@ def generate_report(
                 v = float(df[f"{_cp}{key}"].sum())
                 comp_rows.append(
                     f"<tr><td><strong>{name}</strong></td><td style='color:var(--text-muted);'>{rule}</td>"
-                    f"<td class='loss'>₹{v:,.2f}</td><td>₹{v / _n:,.2f}</td>"
+                    f"<td class='loss'>{rs(v, 2)}</td><td>{rs(v / _n, 2)}</td>"
                     f"<td>{(v / _cost_total * 100) if _cost_total else 0:.1f}%</td></tr>"
                 )
         comp_rows.append(
             f"<tr style='border-top:2px solid var(--border);'><td><strong>Total statutory + brokerage</strong></td><td></td>"
-            f"<td class='loss'><strong>₹{_chg_total:,.2f}</strong></td><td><strong>₹{_chg_total / _n:,.2f}</strong></td>"
+            f"<td class='loss'><strong>{rs(_chg_total, 2)}</strong></td><td><strong>{rs(_chg_total / _n, 2)}</strong></td>"
             f"<td>{(_chg_total / _cost_total * 100) if _cost_total else 0:.1f}%</td></tr>"
         )
         comp_rows.append(
             f"<tr><td><strong>Slippage</strong></td><td style='color:var(--text-muted);'>modelled fill slippage</td>"
-            f"<td class='loss'>₹{_slip_total:,.2f}</td><td>₹{_slip_total / _n:,.2f}</td>"
+            f"<td class='loss'>{rs(_slip_total, 2)}</td><td>{rs(_slip_total / _n, 2)}</td>"
             f"<td>{(_slip_total / _cost_total * 100) if _cost_total else 0:.1f}%</td></tr>"
         )
         strat_cost_rows = []
@@ -863,10 +864,10 @@ def generate_report(
                 g_net = float(grp[_ncol].sum())
                 strat_cost_rows.append(
                     f"<tr><td><span class='reason-tag'>{sid}</span></td><td>{g_n}</td>"
-                    f"<td class='{'profit' if g_gross >= 0 else 'loss'}'>₹{g_gross:+,.2f}</td>"
-                    f"<td class='loss'>₹{g_chg:,.2f}</td><td class='loss'>₹{g_slip:,.2f}</td>"
-                    f"<td>₹{(g_chg + g_slip) / max(1, g_n):,.2f}</td>"
-                    f"<td class='{'profit' if g_net >= 0 else 'loss'}'><strong>₹{g_net:+,.2f}</strong></td>"
+                    f"<td class='{'profit' if g_gross >= 0 else 'loss'}'>{rs(g_gross, 2, sign=True)}</td>"
+                    f"<td class='loss'>{rs(g_chg, 2)}</td><td class='loss'>{rs(g_slip, 2)}</td>"
+                    f"<td>{rs((g_chg + g_slip) / max(1, g_n), 2)}</td>"
+                    f"<td class='{'profit' if g_net >= 0 else 'loss'}'><strong>{rs(g_net, 2, sign=True)}</strong></td>"
                     f"<td>{((g_chg + g_slip) / g_gross * 100) if g_gross > 0 else 0:.1f}%</td></tr>"
                 )
         strat_cost_html = f"""
@@ -882,22 +883,22 @@ def generate_report(
     <div class="grid-cards">
         <div class="card">
             <div class="card-label">Gross P&amp;L (before costs)</div>
-            <div class="card-val {'profit' if _gross_total >= 0 else 'loss'}">₹{_gross_total:+,.2f}</div>
+            <div class="card-val {'profit' if _gross_total >= 0 else 'loss'}">{rs(_gross_total, 2, sign=True)}</div>
             <div class="card-sub">{len(df)} trades</div>
         </div>
         <div class="card">
             <div class="card-label">Brokerage &amp; Taxes</div>
-            <div class="card-val loss">-₹{_chg_total:,.2f}</div>
-            <div class="card-sub">₹{_chg_total / _n:,.2f} per trade</div>
+            <div class="card-val loss">-{rs(_chg_total, 2)}</div>
+            <div class="card-sub">{rs(_chg_total / _n, 2)} per trade</div>
         </div>
         <div class="card">
             <div class="card-label">Slippage</div>
-            <div class="card-val loss">-₹{_slip_total:,.2f}</div>
-            <div class="card-sub">₹{_slip_total / _n:,.2f} per trade</div>
+            <div class="card-val loss">-{rs(_slip_total, 2)}</div>
+            <div class="card-sub">{rs(_slip_total / _n, 2)} per trade</div>
         </div>
         <div class="card">
             <div class="card-label">Net P&amp;L (after costs)</div>
-            <div class="card-val {'profit' if _net_total >= 0 else 'loss'}">₹{_net_total:+,.2f}</div>
+            <div class="card-val {'profit' if _net_total >= 0 else 'loss'}">{rs(_net_total, 2, sign=True)}</div>
             <div class="card-sub">Costs = <strong>{_cost_pct_gross:.1f}%</strong> of gross</div>
         </div>
     </div>
@@ -1207,8 +1208,8 @@ def generate_report(
     <div class="grid-cards">
         <div class="card">
             <div class="card-label">{'Dynamic Net Profit / Loss' if has_dynamic else 'Net Profit / Loss'}</div>
-            <div id="kpiNetPnl" class="card-val {'profit' if primary_pnl >= 0 else 'loss'}">₹{primary_pnl:+,.2f}</div>
-            <div id="kpiNetSub" class="card-sub">{f'ROI: <strong class="profit">{dyn_roi_pct:+.1f}%</strong> • 1-Lot: ₹{total_pnl:+,.0f}' if has_dynamic else f'Return on Margin: <strong class="profit">{roi_margin:+.1f}%</strong>'}</div>
+            <div id="kpiNetPnl" class="card-val {'profit' if primary_pnl >= 0 else 'loss'}">{rs(primary_pnl, 2, sign=True)}</div>
+            <div id="kpiNetSub" class="card-sub">{f'ROI: <strong class="profit">{dyn_roi_pct:+.1f}%</strong> • 1-Lot: {rs(total_pnl, 0, sign=True)}' if has_dynamic else f'Return on Margin: <strong class="profit">{roi_margin:+.1f}%</strong>'}</div>
         </div>
         <div class="card">
             <div class="card-label">Overall Win Rate</div>
@@ -1220,24 +1221,24 @@ def generate_report(
             <div id="kpiCeVal" class="card-val" style="color:var(--primary);">
                 {ce_wins}W / {ce_losses}L
             </div>
-            <div id="kpiCeSub" class="card-sub { 'profit' if ce_pnl >= 0 else 'loss' }">{ce_win_rate:.1f}% Win Rate • ₹{ce_pnl:+,.2f}</div>
+            <div id="kpiCeSub" class="card-sub { 'profit' if ce_pnl >= 0 else 'loss' }">{ce_win_rate:.1f}% Win Rate • {rs(ce_pnl, 2, sign=True)}</div>
         </div>
         <div class="card">
             <div class="card-label">📉 PE Trades Breakdown</div>
             <div id="kpiPeVal" class="card-val" style="color:var(--amber);">
                 {pe_wins}W / {pe_losses}L
             </div>
-            <div id="kpiPeSub" class="card-sub { 'profit' if pe_pnl >= 0 else 'loss' }">{pe_win_rate:.1f}% Win Rate • ₹{pe_pnl:+,.2f}</div>
+            <div id="kpiPeSub" class="card-sub { 'profit' if pe_pnl >= 0 else 'loss' }">{pe_win_rate:.1f}% Win Rate • {rs(pe_pnl, 2, sign=True)}</div>
         </div>
         <div class="card">
             <div class="card-label">Risk-Reward Ratio</div>
             <div id="kpiRrVal" class="card-val" style="color:var(--purple);">{rr_ratio:.2f} : 1</div>
-            <div id="kpiRrSub" class="card-sub">Avg Win: <span class="profit">₹{avg_win:,.0f}</span> | Avg Loss: <span class="loss">₹{avg_loss:,.0f}</span></div>
+            <div id="kpiRrSub" class="card-sub">Avg Win: <span class="profit">{rs(avg_win, 0)}</span> | Avg Loss: <span class="loss">{rs(avg_loss, 0)}</span></div>
         </div>
         <div class="card">
             <div class="card-label">Profit Factor & Drawdown</div>
             <div id="kpiPfVal" class="card-val">{profit_factor}</div>
-            <div id="kpiPfSub" class="card-sub">Max DD: <strong style="color:var(--red);">₹{(dyn_max_dd_inr if has_dynamic else max_drawdown):,.2f} ({(dyn_max_dd_pct if has_dynamic else fixed_max_dd_pct):.2f}%)</strong></div>
+            <div id="kpiPfSub" class="card-sub">Max DD: <strong style="color:var(--red);">{rs((dyn_max_dd_inr if has_dynamic else max_drawdown), 2)} ({(dyn_max_dd_pct if has_dynamic else fixed_max_dd_pct):.2f}%)</strong></div>
         </div>
         <div class="card">
             <div class="card-label">Sharpe & Sortino</div>
@@ -1260,13 +1261,13 @@ def generate_report(
         <div class="panel">
             <div class="panel-title">
                 <span>📈 Cumulative P&amp;L Curve: Dynamic vs Fixed 1-Lot (₹)</span>
-                <span style="font-size:12px; color:var(--green);">1-Lot Peak: ₹{df['cum_pnl'].max():+,.2f}</span>
+                <span style="font-size:12px; color:var(--green);">1-Lot Peak: {rs(df['cum_pnl'].max(), 2, sign=True)}</span>
             </div>
             <canvas id="equityChart" height="95"></canvas>
             
             <div class="panel-title" style="margin-top:20px;">
                 <span>🌊 Drawdown Underwater Profile (₹)</span>
-                <span style="font-size:12px; color:var(--red);">1-Lot Max DD: -₹{max_drawdown:,.2f} (-{fixed_max_dd_pct:.2f}%)</span>
+                <span style="font-size:12px; color:var(--red);">1-Lot Max DD: -{rs(max_drawdown, 2)} (-{fixed_max_dd_pct:.2f}%)</span>
             </div>
             <canvas id="drawdownChart" height="55"></canvas>
         </div>
@@ -1447,6 +1448,7 @@ def generate_report(
             pointRadius: 1,
         }});
     }}
+    Chart.defaults.locale = 'en-IN';  // lakh/crore grouping in tooltips and axes
     const equityChartObj = new Chart(ctxEquity, {{
         type: 'line',
         data: {{
@@ -1550,7 +1552,7 @@ def generate_report(
                 plugins: {{ legend: {{ display: true, labels: {{ color: '#94a3b8' }} }} }},
                 scales: {{
                     x: {{ grid: {{ display: false }}, ticks: {{ color: '#94a3b8', maxTicksLimit: 10 }} }},
-                    y: {{ grid: {{ color: 'rgba(148, 163, 184, 0.08)' }}, ticks: {{ color: '#94a3b8', callback: v => '₹' + v.toLocaleString() }} }}
+                    y: {{ grid: {{ color: 'rgba(148, 163, 184, 0.08)' }}, ticks: {{ color: '#94a3b8', callback: v => '₹' + v.toLocaleString('en-IN') }} }}
                 }}
             }}
         }});

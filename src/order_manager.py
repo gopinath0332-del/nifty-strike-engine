@@ -42,6 +42,7 @@ from kiteconnect import KiteConnect
 from kiteconnect.exceptions import InputException
 
 from src.discord_notifier import DiscordNotifier
+from src.formatting import rs
 from src.firestore_service import FirestoreService
 from src.greeks import calculate_greeks
 from src.position_sizer import PositionSizer
@@ -544,9 +545,9 @@ class OrderManager:
         decision = self._sizer.evaluate(trades, current_lots=current_lots, broker_capital=broker_cash)
 
         logger.info(
-            "[SIZING ENGINE] %s | Current: %d lot(s) | Rec: %d lot(s) | PnL=%+.2f | DD=%.1f%% | %s",
+            "[SIZING ENGINE] %s | Current: %d lot(s) | Rec: %d lot(s) | PnL=%s | DD=%.1f%% | %s",
             decision.headline, decision.current_lots, decision.recommended_lots,
-            decision.net_pnl, decision.drawdown_pct, decision.reason,
+            rs(decision.net_pnl, 2, sign=True), decision.drawdown_pct, decision.reason,
         )
 
         # 4. Trigger alert on Scale-Up, Step-Down, or every 10 trades milestone
@@ -708,8 +709,8 @@ class OrderManager:
             dyn_lots = self._sizer.calculate_compounding_lots(capital, premium_estimate)
             self._qty = dyn_lots * self._sizer.units_per_lot
             logger.info(
-                "[DYNAMIC SIZING] Capital=₹%.2f | Alloc=%.0f%% | EstPrem=₹%.2f -> %d lot(s) (%d qty)",
-                capital, self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
+                "[DYNAMIC SIZING] Capital=%s | Alloc=%.0f%% | EstPrem=₹%.2f -> %d lot(s) (%d qty)",
+                rs(capital, 2), self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
             )
         else:
             self._qty = self._base_qty
@@ -721,8 +722,8 @@ class OrderManager:
             if not is_sufficient:
                 shortfall = required_margin - avail_balance
                 logger.error(
-                    "LIVE order aborted for %s: Insufficient margin (Required=₹%.2f, Available=₹%.2f, Shortfall=₹%.2f)",
-                    symbol, required_margin, avail_balance, shortfall,
+                    "LIVE order aborted for %s: Insufficient margin (Required=%s, Available=%s, Shortfall=%s)",
+                    symbol, rs(required_margin, 2), rs(avail_balance, 2), rs(shortfall, 2),
                 )
                 margin_kwargs: dict[str, Any] = {
                     "symbol": symbol,

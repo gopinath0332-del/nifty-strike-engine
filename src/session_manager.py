@@ -61,6 +61,7 @@ from src.order_manager import OrderManager
 from src.position_sizer import PositionSizer
 from src.state_manager import StateManager
 from src.strategies import BaseStrategy, build_portfolio
+from src.formatting import rs
 
 logger = logging.getLogger(__name__)
 signals_logger = logging.getLogger("signals")
@@ -248,9 +249,9 @@ class SessionManager:
         try:
             init_sizing = self._order_mgr.evaluate_sizing_status()
             logger.info(
-                "Sizing Engine Ready: Current=%d lot(s) | Rec=%d lot(s) | Equity=₹%.2f | %s",
+                "Sizing Engine Ready: Current=%d lot(s) | Rec=%d lot(s) | Equity=%s | %s",
                 init_sizing.current_lots, init_sizing.recommended_lots,
-                init_sizing.current_equity, init_sizing.reason,
+                rs(init_sizing.current_equity, 2), init_sizing.reason,
             )
         except Exception as exc:
             logger.debug("Initial sizing evaluation skipped: %s", exc)
@@ -587,7 +588,7 @@ class SessionManager:
             logger.info(
                 "Morning briefing dispatched to Discord: User=%s, Cash=%s, Pivots(P=%.2f, R1=%.2f, S1=%.2f)",
                 user_id,
-                f"₹{available_cash:,.2f}" if available_cash is not None else "N/A",
+                f"{rs(available_cash, 2)}" if available_cash is not None else "N/A",
                 pivot or 0.0,
                 r1 or 0.0,
                 s1 or 0.0,
@@ -804,7 +805,7 @@ class SessionManager:
                 logger.debug("Could not fetch NIFTY OHLC for EOD summary: %s", exc)
 
         range_str = (
-            f"₹{day_low:,.2f} – ₹{day_high:,.2f}"
+            f"{rs(day_low, 2)} – {rs(day_high, 2)}"
             if (day_high and day_low and day_high > 0 and day_low > 0)
             else "N/A"
         )

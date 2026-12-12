@@ -46,6 +46,7 @@ from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.strategies import BaseStrategy, build_portfolio
 from src.strike_selector import get_expiry, nearest_strike, select_strike, select_strike_by_delta_fallback
+from src.formatting import rs
 
 
 class _BacktestCandle:
@@ -150,7 +151,7 @@ def _attach_charge_breakdown(
         if total_col in df.columns:
             drift = abs(float(comp["total"].sum()) - float(df[total_col].sum()))
             if drift > 1.0:
-                print(f"WARNING: charge breakdown ({prefix}) differs from {total_col} by ₹{drift:,.2f}")
+                print(f"WARNING: charge breakdown ({prefix}) differs from {total_col} by {rs(drift, 2)}")
     return df
 
 
@@ -174,12 +175,12 @@ def _print_charges_summary(
     net = float(sim_df[net_col].sum())
     slip_desc = f"{slippage_pct * 100:.2f}%/side of premium" if slippage_pct > 0 else f"{slippage_pts:g} pt round-trip"
     print(f"\n--- Charges & Costs ({basis}; charges {'ON' if include_charges else 'OFF'}, slippage {slip_desc}) ---")
-    print(f"  Gross P&L              : ₹{gross:+,.2f}")
+    print(f"  Gross P&L              : {rs(gross, 2, sign=True)}")
     for key, label in CHARGE_COMPONENTS:
-        print(f"  - {label:<28}: ₹{float(sim_df[prefix + key].sum()):>11,.2f}")
-    print(f"  = Total charges        : ₹{chg:,.2f}  (₹{chg / n if n else 0:,.2f}/trade)")
-    print(f"  - Slippage             : ₹{slip:,.2f}  (₹{slip / n if n else 0:,.2f}/trade)")
-    print(f"  Net P&L                : ₹{net:+,.2f}  (costs = {((chg + slip) / gross * 100) if gross > 0 else 0:.1f}% of gross)")
+        print(f"  - {label:<28}: {rs(float(sim_df[prefix + key].sum()), 2):>12}")
+    print(f"  = Total charges        : {rs(chg, 2)}  ({rs(chg / n if n else 0, 2)}/trade)")
+    print(f"  - Slippage             : {rs(slip, 2)}  ({rs(slip / n if n else 0, 2)}/trade)")
+    print(f"  Net P&L                : {rs(net, 2, sign=True)}  (costs = {((chg + slip) / gross * 100) if gross > 0 else 0:.1f}% of gross)")
 
 
 def _simulate_shared_wallet(
@@ -703,12 +704,12 @@ def run_portfolio_backtest(
     wins = int((sim_df["pnl"] > 0).sum())
     win_rate = (wins / total_trades) * 100 if total_trades else 0.0
     print(f"Total Portfolio Trades : {total_trades} (Wins: {wins}, Win Rate: {win_rate:.1f}%)")
-    print(f"Starting Capital       : ₹{sz_metrics['initial_capital']:,.2f}")
-    print(f"Fixed 1-Lot Net P&L    : ₹{sz_metrics['fixed_net_pnl']:+,.2f} (Final: ₹{sz_metrics['final_fixed_equity']:,.2f})")
+    print(f"Starting Capital       : {rs(sz_metrics['initial_capital'], 2)}")
+    print(f"Fixed 1-Lot Net P&L    : {rs(sz_metrics['fixed_net_pnl'], 2, sign=True)} (Final: {rs(sz_metrics['final_fixed_equity'], 2)})")
     print(f"Max Drawdown (Fixed)   : {sz_metrics.get('fixed_max_dd_pct', 0.0):.2f}%")
     if use_comp or shared_wallet:
         label = "Wallet" if shared_wallet else "Dynamic"
-        print(f"{label + ' Net P&L':<23}: ₹{sz_metrics['dynamic_net_pnl']:+,.2f} (Final: ₹{sz_metrics['final_dynamic_equity']:,.2f})")
+        print(f"{label + ' Net P&L':<23}: {rs(sz_metrics['dynamic_net_pnl'], 2, sign=True)} (Final: {rs(sz_metrics['final_dynamic_equity'], 2)})")
         print(f"{'Max Drawdown (' + label + ')':<23}: {sz_metrics.get('dynamic_max_dd_pct', 0.0):.2f}%")
 
     _print_charges_summary(sim_df, include_charges, slippage_pts, slippage_pct, dynamic=use_comp)
@@ -721,8 +722,8 @@ def run_portfolio_backtest(
         s_pnl = float(grp["pnl"].sum())
         s_cost = float(grp["fixed_charges"].sum() + grp["fixed_slippage"].sum())
         s_label = str(grp["strategy_label"].iloc[0])
-        wallet_str = f" | Wallet P&L: ₹{float(grp['dynamic_pnl'].sum()):>+12,.2f}" if shared_wallet else ""
-        print(f"  {sid:<12} | {s_label:<32} | Trades: {s_trades:>4} | WR: {s_wr:>5.1f}% | Net P&L: ₹{s_pnl:>+10,.2f} (costs ₹{s_cost:,.0f}){wallet_str}")
+        wallet_str = f" | Wallet P&L: {rs(float(grp['dynamic_pnl'].sum()), 2, sign=True):>14}" if shared_wallet else ""
+        print(f"  {sid:<12} | {s_label:<32} | Trades: {s_trades:>4} | WR: {s_wr:>5.1f}% | Net P&L: {rs(s_pnl, 2, sign=True):>13} (costs {rs(s_cost, 0)}){wallet_str}")
     print("=" * 74)
 
     out_path = os.path.join(os.path.dirname(__file__), "..", "data", f"portfolio_backtest_trades_{tag}.csv")
