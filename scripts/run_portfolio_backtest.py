@@ -45,7 +45,7 @@ from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price
 from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.strategies import BaseStrategy, build_portfolio
-from src.strike_selector import select_strike, select_strike_by_delta_fallback
+from src.strike_selector import get_expiry, nearest_strike, select_strike, select_strike_by_delta_fallback
 
 
 class _BacktestCandle:
@@ -82,7 +82,9 @@ def _resample_ohlcv(df: pd.DataFrame, target_minutes: int) -> pd.DataFrame:
     return res
 
 
-def _select_premium_fallback(spot: float, option_type: str, iv: float = 0.14) -> tuple[str, float, float]:
+def _select_premium_fallback(
+    spot: float, option_type: str, iv: float = 0.14, as_of: date | None = None
+) -> tuple[str, float, float]:
     """Select strike closest to 1% of spot using Black-Scholes (~4 DTE), returning (symbol, est_prem, abs_delta)."""
     is_call = option_type.upper() == "CE"
     atm = nearest_strike(spot)
@@ -103,7 +105,7 @@ def _select_premium_fallback(spot: float, option_type: str, iv: float = 0.14) ->
             best_prem = prem
             best_delta = abs(bs_delta(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, is_call))
 
-    expiry = get_expiry(roll_if_today=True)
+    expiry = get_expiry(roll_if_today=True, as_of=as_of)
     return f"NIFTY{expiry}{best_strike}{option_type.upper()}", round(max(0.05, best_prem), 2), best_delta
 
 
@@ -223,7 +225,7 @@ def _run_strategy_on_df(
 
         elif signal.pe_entry and current_trade is None and leg_filter in ("BOTH", "PE"):
             if is_premium_mode:
-                symbol, est_opt_price, entry_delta = _select_premium_fallback(float(row["close"]), "PE")
+                symbol, est_opt_price, entry_delta = _select_premium_fallback(float(row["close"]), "PE", as_of=row["date"])
             else:
                 entry_delta = float(strat.config.target_delta or 0.65)
                 symbol, est_opt_price = select_strike_by_delta_fallback(

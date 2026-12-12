@@ -24,6 +24,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price, calculate_greeks
+from src.market_calendar import nifty_expiry_weekday, shift_to_previous_trading_day
 
 if TYPE_CHECKING:
     from kiteconnect import KiteConnect
@@ -42,26 +43,50 @@ logger = logging.getLogger(__name__)
 # Expiry helpers
 # ======================================================================
 
-def get_expiry(roll_if_today: bool = True) -> str:
+def get_expiry_date(
+    as_of: datetime.date | None = None,
+    roll_if_today: bool = True,
+) -> datetime.date:
     """
-    Return the nearest NIFTY weekly expiry date as a string in
-    'DDMMMYY' format (e.g. '29MAY25').
+    Return the nearest NIFTY weekly expiry on or after ``as_of``.
+
+    Offline estimate only. Live trading takes expiries from the Kite NFO
+    instrument list (``StrikeSelector.get_target_expiry``); use that when a
+    Kite session is available.
 
     Parameters
     ----------
+    as_of : datetime.date | None
+        Reference date (defaults to today in IST). Pass the candle date in
+        backtests so historical Thursday expiries are respected.
     roll_if_today : bool
-        If True and today is Thursday (expiry day), return NEXT
-        Thursday's expiry instead of today's.
+        If True and ``as_of`` is itself an expiry day, return the following
+        week's expiry instead.
     """
-    today = datetime.date.today()
-    days_to_thursday = (3 - today.weekday()) % 7
+    today = as_of or datetime.datetime.now(IST).date()
 
-    if days_to_thursday == 0 and roll_if_today:
-        days_to_thursday = 7
-        logger.info("Today is NIFTY weekly expiry. Rolling to next-week contract.")
+    # Walk forward day by day: a day is a scheduled expiry when its weekday
+    # matches the rule in force on that day (handles the cutover week).
+    scheduled = today
+    while True:
+        if scheduled.weekday() == nifty_expiry_weekday(scheduled):
+            actual = shift_to_previous_trading_day(scheduled)
+            if actual > today or (actual == today and not roll_if_today):
+                return actual
+            if actual == today:
+                logger.info("Today is NIFTY weekly expiry. Rolling to next-week contract.")
+        scheduled += datetime.timedelta(days=1)
 
-    expiry_date = today + datetime.timedelta(days=days_to_thursday)
-    return expiry_date.strftime("%d%b%y").upper()
+
+def get_expiry(
+    roll_if_today: bool = True,
+    as_of: datetime.date | None = None,
+) -> str:
+    """
+    Return the nearest NIFTY weekly expiry as a 'DDMMMYY' string
+    (e.g. '02SEP25'). See ``get_expiry_date`` for the rules.
+    """
+    return get_expiry_date(as_of=as_of, roll_if_today=roll_if_today).strftime("%d%b%y").upper()
 
 
 def nearest_strike(value: float, step: int = 50) -> int:

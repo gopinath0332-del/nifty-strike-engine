@@ -36,15 +36,12 @@ from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price
 from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.signal_engine import SignalEngine
-from src.strike_selector import nearest_strike
+from src.strike_selector import get_expiry_date, nearest_strike
 
 
 def get_target_expiry_date(d: date, roll_if_today: bool = True) -> date:
-    """Nearest weekly Thursday expiry; rolls to next Thursday if d is Thursday."""
-    days_to_thursday = (3 - d.weekday()) % 7
-    if days_to_thursday == 0 and roll_if_today:
-        days_to_thursday = 7
-    return d + timedelta(days=days_to_thursday)
+    """Nearest NIFTY weekly expiry on/after ``d`` (Tuesday from Sep 2025, Thursday before; holiday-adjusted)."""
+    return get_expiry_date(as_of=d, roll_if_today=roll_if_today)
 
 
 def time_to_expiry_years(dt: datetime, expiry_d: date) -> float:

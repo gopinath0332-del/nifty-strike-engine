@@ -11,7 +11,6 @@ Outputs:
 
 from __future__ import annotations
 
-import calendar
 import logging
 import math
 import re
@@ -24,6 +23,8 @@ try:
 except Exception:
     import pytz
     IST = pytz.timezone("Asia/Kolkata")
+
+from src.market_calendar import nifty_monthly_expiry
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,8 @@ def parse_expiry_from_symbol(symbol: str, default_time: datetime) -> datetime:
     Parses expiry date from NIFTY tradingsymbol across various NSE formats:
       - Fallback DDMMMYY:  'NIFTY12NOV2624600CE' -> 2026-11-12 15:30 IST
       - NSE Weekly YYMDD:  'NIFTY26N1725300CE'   -> 2026-11-17 15:30 IST
-      - NSE Monthly YYMMM: 'NIFTY26NOV25250CE'   -> Nov 2026 (last Thursday) 15:30 IST
+      - NSE Monthly YYMMM: 'NIFTY26NOV25250CE'   -> Nov 2026 monthly expiry 15:30 IST
+        (last Tuesday from Sep 2025, last Thursday before; holidays move it back a day)
     """
     sym = symbol.upper()
 
@@ -181,14 +183,7 @@ def parse_expiry_from_symbol(symbol: str, default_time: datetime) -> datetime:
         try:
             mon_num = datetime.strptime(mon_str, "%b").month
             year = 2000 + int(yr_str)
-            # Find the last Thursday of the month
-            _, num_days = calendar.monthrange(year, mon_num)
-            last_thursday = 1
-            for d in range(num_days, 0, -1):
-                if date(year, mon_num, d).weekday() == 3:  # 3 = Thursday
-                    last_thursday = d
-                    break
-            exp_date = date(year, mon_num, last_thursday)
+            exp_date = nifty_monthly_expiry(year, mon_num)
             return datetime.combine(exp_date, datetime.min.time().replace(hour=15, minute=30), tzinfo=IST)
         except Exception:
             pass

@@ -14,7 +14,7 @@ Backtests the 10-minute NIFTY 50 Range Breakout Short Option strategy:
   - Same rules : Max 1 trade/day, entry cutoff 14:45 IST, EOD hard exit 15:00 IST.
 
 Note: Uses NIFTY 50 spot 10-min candles with Black-Scholes option pricing (src/greeks.py,
-IV=14%, r=6.5%, weekly Thursday expiry with Thursday rollover) since historical option
+IV=14%, r=6.5%, weekly expiry via get_expiry_date: Tuesday from Sep 2025, Thursday before) since historical option
 chain OHLC is not stored locally.
 """
 
@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from config.settings import get_settings
 from src.greeks import DEFAULT_RISK_FREE_RATE, bs_price
 from src.indicators import rsi as compute_rsi
-from src.strike_selector import nearest_strike
+from src.strike_selector import get_expiry_date, nearest_strike
 
 RANGE_START = time(9, 35)
 RANGE_END = time(10, 35)
@@ -41,11 +41,8 @@ SL_PCT = 0.45      # 45% fixed stoploss on option premium
 
 
 def get_target_expiry_date(d: date, roll_if_today: bool = True) -> date:
-    """Nearest Thursday expiry date; rolls to next Thursday if d is Thursday."""
-    days_to_thursday = (3 - d.weekday()) % 7
-    if days_to_thursday == 0 and roll_if_today:
-        days_to_thursday = 7
-    return d + timedelta(days=days_to_thursday)
+    """Nearest NIFTY weekly expiry on/after ``d`` (Tuesday from Sep 2025, Thursday before; holiday-adjusted)."""
+    return get_expiry_date(as_of=d, roll_if_today=roll_if_today)
 
 
 def time_to_expiry_years(dt: datetime, expiry_d: date) -> float:

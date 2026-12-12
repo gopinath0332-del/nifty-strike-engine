@@ -5,7 +5,7 @@ Unit tests for Black-Scholes option Greeks & Implied Volatility (IV) calculator.
 """
 
 import math
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 import pytest
 
 from src.greeks import (
@@ -91,7 +91,7 @@ def test_parse_expiry_from_monthly_and_weekly_symbols():
     exp_monthly = parse_expiry_from_symbol(sym_monthly, now)
     assert exp_monthly.year == 2026
     assert exp_monthly.month == 11
-    assert exp_monthly.day >= 20  # Late November Thursday
+    assert exp_monthly.day == 23  # last Tuesday (24 Nov) is a holiday -> Monday 23
 
     # Weekly NSE symbol
     sym_weekly = "NIFTY26N1725300CE"
@@ -134,3 +134,18 @@ def test_calculate_greeks_end_to_end():
     assert 0.40 <= result.delta <= 0.60
     assert result.time_to_expiry_days > 0
 
+
+
+@pytest.mark.parametrize(
+    "symbol, expected",
+    [
+        ("NIFTY25AUG24500CE", date(2025, 8, 28)),  # last Thursday (pre-cutover)
+        ("NIFTY25SEP24500CE", date(2025, 9, 30)),  # last Tuesday (post-cutover)
+        ("NIFTY26DEC24500PE", date(2026, 12, 29)),
+    ],
+)
+def test_parse_monthly_expiry_uses_tuesday_after_cutover(symbol: str, expected: date) -> None:
+    now = datetime(2025, 8, 1, 9, 20, tzinfo=IST)
+    exp = parse_expiry_from_symbol(symbol, now)
+    assert exp.date() == expected
+    assert (exp.hour, exp.minute) == (15, 30)
