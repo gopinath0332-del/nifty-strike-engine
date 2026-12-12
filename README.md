@@ -155,29 +155,31 @@ The engine supports running multiple NIFTY options strategies (up to 7) as a sin
 
 ## Raspberry Pi 5 Production Deployment
 
-The engine is designed to run headlessly as **`root`** via systemd.
+The engine runs headlessly via systemd as user **`pi`** from **`/home/pi/nifty-strike-engine`**, using the virtualenv inside the repo (`venv/`). All three units in `deploy/` use these paths. If your Pi uses a different user or location, edit `User=`, `WorkingDirectory=`, `ExecStart=` and `EnvironmentFile=` in the unit files before installing them.
 
 ### Step 1 — Setup on Pi
+Run these as the `pi` user (not with `sudo`), so the files are owned by the user the service runs as.
 ```bash
 # Update packages
 sudo apt update && sudo apt install -y python3-venv git
 
-# Clone / copy project to /root/nifty-strike-engine
-sudo git clone <your-repo> /root/nifty-strike-engine
-cd /root/nifty-strike-engine
+# Clone / copy project to /home/pi/nifty-strike-engine
+git clone <your-repo> /home/pi/nifty-strike-engine
+cd /home/pi/nifty-strike-engine
 
-# Create virtualenv
-sudo python3 -m venv /root/venv
-sudo /root/venv/bin/pip install --upgrade pip
-sudo /root/venv/bin/pip install -r requirements.txt
+# Create virtualenv inside the repo (the service runs venv/bin/python)
+python3 -m venv venv
+venv/bin/pip install --upgrade pip
+venv/bin/pip install -r requirements.txt
 
 # Install Playwright Headless Chromium & system dependencies for Zero-Touch Morning Login
-sudo /root/venv/bin/playwright install chromium
-sudo /root/venv/bin/playwright install-deps chromium
+venv/bin/playwright install chromium
+sudo venv/bin/playwright install-deps chromium   # system packages need root
 
-# Configure .env
-sudo cp .env.example .env
-sudo nano .env   # fill in your credentials
+# Configure .env (read by the service via EnvironmentFile=)
+cp .env.example .env
+chmod 600 .env
+nano .env   # fill in your credentials
 ```
 
 ### Step 2 — Install systemd service
