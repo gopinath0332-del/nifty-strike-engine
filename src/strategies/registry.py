@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from src.strategies.advanced_pe import AdvancedPEStrategy
 from src.strategies.base import BaseStrategy
 from src.strategies.base_v9 import BaseV9Strategy
+from src.strategies.momentum_breakout_ce import MomentumBreakoutCEStrategy
 from src.strategies.williams_r_ce import WilliamsRCEStrategy
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ _STRATEGY_REGISTRY: dict[str, type[BaseStrategy]] = {
     "WILLIAMS_R_CE_V1": WilliamsRCEStrategy,
     "strategy_3": AdvancedPEStrategy,
     "ADVANCED_PE_V1": AdvancedPEStrategy,
+    "strategy_4": MomentumBreakoutCEStrategy,
+    "MOMENTUM_BREAKOUT_CE_V1": MomentumBreakoutCEStrategy,
 }
 
 

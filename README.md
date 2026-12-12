@@ -63,10 +63,10 @@ nifty-strike-engine/
 │   ├── discord_notifier.py       # Discord embeds
 │   ├── firestore_service.py      # Trade logging
 │   ├── kite_auth.py / logger.py
-│   └── strategies/               # Portfolio strategy plugins (base, registry, V9, Williams %R CE, Advanced PE)
+│   └── strategies/               # Portfolio strategy plugins (base, registry, V9, Williams %R CE, Advanced PE, Momentum Breakout CE)
 ├── scripts/                      # Backtests, data fetch, auto-login, ops CLIs
 ├── tests/                        # pytest suite (broker/webhooks mocked)
-├── docs/                         # STRATEGY#1-3.md, REQUIREMENT.MD, improvements.md
+├── docs/                         # STRATEGY#1-4.md, REQUIREMENT.MD, improvements.md
 ├── deploy/                       # systemd units & Pi setup
 └── pine/                         # Original TradingView reference script
 ```

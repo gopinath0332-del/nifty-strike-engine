@@ -132,5 +132,25 @@ portfolio:
         cpr_narrow_threshold: 0.2
         bb_length: 20
         bb_mult: 2.0
+    - id: "strategy_4"
+      name: "MOMENTUM_BREAKOUT_CE_V1"
+      label: "Strategy #4 — Momentum Breakout CE"
+      description: "3m CE-only Supertrend(10,2.3) + RSI(14) > 70 + daily Pivot R1 + BB(15,3) breakout; exit on ST flip or EOD 15:10"
+      enabled: true
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:10"
+      skip_first_candle: false
+      params:
+        entry_start_time: "09:30" # first entry on the candle opening at this time (09:30-09:33)
+        st_atr_period: 10
+        st_factor: 2.3
+        rsi_length: 14
+        rsi_overbought: 70.0
+        bb_length: 15
+        bb_mult: 3.0
 
 
