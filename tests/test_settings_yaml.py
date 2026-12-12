@@ -23,6 +23,8 @@ def test_yaml_settings_parsing() -> None:
     assert data["st_atr_period"] == 10
     assert data["st_factor"] == 3.0
     assert data["rsi_length"] == 14
+    assert data["rsi_overbought"] == 70.0
+    assert data["rsi_oversold"] == 30.0
     assert data["bb_length"] == 20
     assert data["bb_mult"] == 2.0
     assert data["candle_interval_minutes"] == 5
@@ -43,6 +45,8 @@ def test_settings_load_with_mock_env(monkeypatch) -> None:
     assert s.kite_api_key == "real_key_123"
     assert s.lot_size == 65
     assert s.st_atr_period == 10
+    assert s.rsi_overbought == 70.0
+    assert s.rsi_oversold == 30.0
     assert s.entry_cutoff_hhmm == (14, 45)
     assert s.eod_exit_hhmm == (15, 20)
 

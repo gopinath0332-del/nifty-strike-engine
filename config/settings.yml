@@ -31,6 +31,8 @@ indicators:
     buffer_points: 0.0 # Standard TradingView default (no offset)
   rsi:
     length: 14
+    overbought: 70.0 # CE entry requires RSI > overbought
+    oversold: 30.0 # PE entry requires RSI < oversold
   bollinger_bands:
     length: 20
     multiplier: 2.0

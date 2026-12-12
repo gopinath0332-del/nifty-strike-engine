@@ -49,6 +49,8 @@ def run_backtest_for_timeframe(data_path: str, interval_mins: int) -> pd.DataFra
     engine = SignalEngine(
         entry_cutoff=time(*cfg.entry_cutoff_hhmm),
         eod_exit=time(*cfg.eod_exit_hhmm),
+        rsi_overbought=cfg.rsi_overbought,
+        rsi_oversold=cfg.rsi_oversold,
     )
 
     trades = []

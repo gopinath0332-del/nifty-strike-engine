@@ -52,7 +52,7 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | **Trade** | `trade.lot_size` / `max_trades_per_day` / `product` | `65` / `1` / `"NRML"` |
 | **Strike** | `strike_selection.mode` / `target_delta` | `DELTA` / `0.65` |
 | **Supertrend** | `atr_period` / `factor` / `buffer_points` | `10` / `3.0` / `0.0` |
-| **RSI** | `length` (entry thresholds 70 / 30 are currently hardcoded in `src/signal_engine.py`, a known exception) | `14` |
+| **RSI** | `length` / `overbought` (CE entry: RSI >) / `oversold` (PE entry: RSI <); per-strategy override via `params.rsi_overbought` / `params.rsi_oversold` | `14` / `70.0` / `30.0` |
 | **Bollinger Bands** | `length` / `multiplier` | `20` / `2.0` |
 | **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:20"` |
 | **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `false` / `250` |

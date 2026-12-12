@@ -30,6 +30,17 @@ class BaseStrategy(ABC):
         self.config = config
         self.settings = settings
 
+    def _param_or_setting(self, key: str, default: float) -> float:
+        """Resolve a numeric tunable: ``config.params[key]`` overrides the
+        global ``Settings.<key>``; ``default`` is used only when no Settings
+        object was supplied (e.g. bare unit tests)."""
+        params = self.config.params or {}
+        if key in params:
+            return float(params[key])
+        if self.settings is not None:
+            return float(getattr(self.settings, key))
+        return float(default)
+
     @property
     def strategy_id(self) -> str:
         return self.config.id

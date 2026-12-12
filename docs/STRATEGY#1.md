@@ -61,6 +61,8 @@ AND close < S1
 AND close < lower_bb
 ```
 
+The RSI levels (`70` / `30`) are set by `indicators.rsi.overbought` / `indicators.rsi.oversold` in `config/settings.yml`. Override them for this strategy with `params.rsi_overbought` / `params.rsi_oversold`.
+
 ---
 
 ## 4. Strike Selection (`|Delta| ≈ 0.65`)

@@ -9,8 +9,8 @@ Key Differences from Intraday V9:
   - No 15:00 IST EOD force-close: positions stay open overnight/across days
     until Supertrend (10, 3) flips against the trade.
   - Entry conditions:
-      CE: bull_trend AND rsi > 70 AND close > r1 AND close > upper_bb
-      PE: bear_trend AND rsi < 30 AND close < s1 AND close < lower_bb
+      CE: bull_trend AND rsi > rsi_overbought (70) AND close > r1 AND close > upper_bb
+      PE: bear_trend AND rsi < rsi_oversold (30) AND close < s1 AND close < lower_bb
   - Exit condition:
       ST Flip Exit only (bear_trend exits CE; bull_trend exits PE).
 
@@ -76,6 +76,8 @@ def run_strategy(
         entry_cutoff=cutoff,
         eod_exit=eod_exit,
         skip_first_candle=skip_first_candle,
+        rsi_overbought=cfg.rsi_overbought,
+        rsi_oversold=cfg.rsi_oversold,
     )
 
     trades = []

@@ -93,6 +93,8 @@ def run_bn_backtest(interval_mins: int = 5, save_csv: bool = True):
         entry_cutoff=time(*cfg.entry_cutoff_hhmm),
         eod_exit=time(*cfg.eod_exit_hhmm),
         skip_first_candle=getattr(cfg, "skip_first_candle", True),
+        rsi_overbought=cfg.rsi_overbought,
+        rsi_oversold=cfg.rsi_oversold,
     )
 
     trades = []

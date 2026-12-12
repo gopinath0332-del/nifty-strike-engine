@@ -199,3 +199,38 @@ def test_strategy_2_registry_and_settings_yaml() -> None:
     cfg = StrategyConfig(**s2[0])
     strat = create_strategy(cfg)
     assert isinstance(strat, WilliamsRCEStrategy)
+
+
+def test_rsi_thresholds_from_settings_and_params() -> None:
+    """Global indicators.rsi thresholds reach the engine; params override them."""
+    from types import SimpleNamespace
+
+    from src.strategies import BaseV9Strategy
+
+    settings = SimpleNamespace(rsi_overbought=68.0, rsi_oversold=32.0)
+    base_cfg = dict(id="strategy_x", name="X", entry_cutoff_time="14:45", eod_exit_time="15:10")
+
+    s1 = BaseV9Strategy(config=StrategyConfig(**base_cfg), settings=settings)  # type: ignore[arg-type]
+    assert (s1.signal_engine.rsi_overbought, s1.signal_engine.rsi_oversold) == (68.0, 32.0)
+
+    s2 = WilliamsRCEStrategy(
+        config=StrategyConfig(**base_cfg, params={"rsi_overbought": 65, "rsi_oversold": 35}),
+        settings=settings,  # type: ignore[arg-type]
+    )
+    assert (s2.signal_engine.rsi_overbought, s2.signal_engine.rsi_oversold) == (65.0, 35.0)
+
+
+def test_production_rsi_thresholds_reach_portfolio() -> None:
+    """Every enabled V9-engine strategy uses the thresholds from settings.yml."""
+    from types import SimpleNamespace
+
+    data = _load_yaml_settings("config/settings.yml")
+    settings = SimpleNamespace(rsi_overbought=data["rsi_overbought"], rsi_oversold=data["rsi_oversold"])
+    for raw in data["portfolio_strategies"]:
+        cfg = StrategyConfig(**raw)
+        if cfg.id not in ("strategy_1", "strategy_2"):
+            continue
+        eng = create_strategy(cfg, settings=settings).signal_engine  # type: ignore[arg-type]
+        exp_ob = float(cfg.params.get("rsi_overbought", data["rsi_overbought"]))
+        exp_os = float(cfg.params.get("rsi_oversold", data["rsi_oversold"]))
+        assert (eng.rsi_overbought, eng.rsi_oversold) == (exp_ob, exp_os)

@@ -82,6 +82,8 @@ def extract_spot_trades(cfg: Any) -> pd.DataFrame:
         entry_cutoff=time(*cfg.entry_cutoff_hhmm),
         eod_exit=time(*cfg.eod_exit_hhmm),
         skip_first_candle=getattr(cfg, "skip_first_candle", False),
+        rsi_overbought=cfg.rsi_overbought,
+        rsi_oversold=cfg.rsi_oversold,
     )
 
     class MockCandle:

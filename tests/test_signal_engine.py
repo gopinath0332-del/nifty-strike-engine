@@ -253,3 +253,39 @@ def test_skip_first_candle_filter() -> None:
     engine_no_skip = SignalEngine(skip_first_candle=False)
     result_no_skip = engine_no_skip.evaluate(candle_915, ind)
     assert result_no_skip.ce_entry is True
+
+
+# ----------------------------------------------------------------------
+# Configurable RSI thresholds
+# ----------------------------------------------------------------------
+
+_RSI_IND = {
+    "bull_trend": True,
+    "bear_trend": False,
+    "upper_bb": 24050.0,
+    "lower_bb": 23900.0,
+    "r1": 24020.0,
+    "s1": 23850.0,
+}
+
+
+def test_custom_rsi_overbought_threshold() -> None:
+    candle = make_candle(close=24100.0)
+    # RSI 66 is below the default 70 but above a custom 65
+    assert SignalEngine().evaluate(candle, {**_RSI_IND, "rsi": 66.0}).ce_entry is False
+    assert SignalEngine(rsi_overbought=65.0).evaluate(candle, {**_RSI_IND, "rsi": 66.0}).ce_entry is True
+    # Strictly greater-than: RSI equal to the threshold does not enter
+    assert SignalEngine(rsi_overbought=65.0).evaluate(candle, {**_RSI_IND, "rsi": 65.0}).ce_entry is False
+
+
+def test_custom_rsi_oversold_threshold() -> None:
+    candle = make_candle(close=23800.0)
+    ind = {**_RSI_IND, "bull_trend": False, "bear_trend": True, "rsi": 34.0}
+    assert SignalEngine().evaluate(candle, ind).pe_entry is False
+    assert SignalEngine(rsi_oversold=35.0).evaluate(candle, ind).pe_entry is True
+
+
+@pytest.mark.parametrize("ob, os_", [(30.0, 70.0), (50.0, 50.0), (101.0, 30.0), (70.0, -1.0)])
+def test_invalid_rsi_thresholds_rejected(ob: float, os_: float) -> None:
+    with pytest.raises(ValueError):
+        SignalEngine(rsi_overbought=ob, rsi_oversold=os_)

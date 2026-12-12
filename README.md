@@ -34,6 +34,8 @@ bear_trend AND rsi < 30 AND close < S1 AND close < lower_bb
 AND no_open_position AND trades_today == 0 AND time < 14:45 IST
 ```
 
+The RSI levels `70` / `30` come from `indicators.rsi.overbought` / `indicators.rsi.oversold` in `config/settings.yml`. A strategy can override them with `params.rsi_overbought` / `params.rsi_oversold`.
+
 ---
 
 ## Project Structure

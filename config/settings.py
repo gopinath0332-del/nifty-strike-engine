@@ -93,6 +93,10 @@ def _load_yaml_settings(yaml_path: str | None = None) -> dict:
     rsi_elem = ind.get("rsi", {})
     if "length" in rsi_elem:
         parsed["rsi_length"] = int(rsi_elem["length"])
+    if "overbought" in rsi_elem:
+        parsed["rsi_overbought"] = float(rsi_elem["overbought"])
+    if "oversold" in rsi_elem:
+        parsed["rsi_oversold"] = float(rsi_elem["oversold"])
 
     bb = ind.get("bollinger_bands", {})
     if "length" in bb:
@@ -239,6 +243,8 @@ class Settings(BaseSettings):
     st_factor: float
     st_buffer_points: float
     rsi_length: int
+    rsi_overbought: float = 70.0
+    rsi_oversold: float = 30.0
     bb_length: int
     bb_mult: float
 
@@ -307,6 +313,11 @@ class Settings(BaseSettings):
         if not (0.05 <= self.target_delta <= 0.95):
             raise ValueError(
                 f"target_delta must be between 0.05 and 0.95, got {self.target_delta}"
+            )
+        if not (0.0 <= self.rsi_oversold < self.rsi_overbought <= 100.0):
+            raise ValueError(
+                "indicators.rsi must satisfy 0 <= oversold < overbought <= 100, "
+                f"got oversold={self.rsi_oversold} overbought={self.rsi_overbought}"
             )
         if not self.portfolio_strategies:
             self.portfolio_strategies = [

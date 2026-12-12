@@ -237,6 +237,8 @@ class SessionManager:
                 eod_exit=time(*settings.eod_exit_hhmm),
                 state_manager=self._state_manager,
                 skip_first_candle=getattr(settings, "skip_first_candle", False),
+                rsi_overbought=settings.rsi_overbought,
+                rsi_oversold=settings.rsi_oversold,
             )
             self._order_mgr = OrderManager(
                 kite=self._kite,

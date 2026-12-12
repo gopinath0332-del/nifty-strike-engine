@@ -30,7 +30,7 @@ Calculated on each closed 3-minute NIFTY 50 spot candle (`src/indicators.py`):
 1. **Supertrend (`ATR = 10`, `Factor = 3.0`, `Buffer = 0.0`)**
    - Defines directional trend: `bull_trend` (uptrend / green buy signal) or `bear_trend` (downtrend / red sell signal).
 2. **RSI (`Length = 14`)**
-   - Bullish momentum confirmation (`rsi > 70`).
+   - Bullish momentum confirmation (`rsi > 70`). The level comes from `indicators.rsi.overbought` in `config/settings.yml`; override it with `params.rsi_overbought`.
 3. **Traditional Daily Pivots (`R1`, `S1`)**
    - Computed from the previous trading day's High, Low, and Close to confirm structural breakout above daily resistance (`close > R1`).
 4. **Bollinger Bands (`Length = 15`, `Multiplier = 3.0`)**

@@ -39,6 +39,8 @@ class BaseV9Strategy(BaseStrategy):
             eod_exit=time(*config.eod_exit_hhmm),
             state_manager=state_manager,
             skip_first_candle=config.skip_first_candle,
+            rsi_overbought=self._param_or_setting("rsi_overbought", 70.0),
+            rsi_oversold=self._param_or_setting("rsi_oversold", 30.0),
         )
 
     @property
