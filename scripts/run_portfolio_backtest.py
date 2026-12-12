@@ -109,6 +109,225 @@ def _select_premium_fallback(
     return f"NIFTY{expiry}{best_strike}{option_type.upper()}", round(max(0.05, best_prem), 2), best_delta
 
 
+CHARGE_COMPONENTS: list[tuple[str, str]] = [
+    ("brokerage", "Brokerage (₹20/order)"),
+    ("stt", "STT (0.15% on sell)"),
+    ("exchange", "Exchange txn (0.03553%)"),
+    ("sebi", "SEBI fee (₹10/crore)"),
+    ("stamp", "Stamp duty (0.003% on buy)"),
+    ("gst", "GST (18% on brokerage+fees)"),
+]
+
+
+def _attach_charge_breakdown(
+    sim_df: pd.DataFrame,
+    sizer: PositionSizer,
+    lot_size: int,
+    include_charges: bool,
+) -> pd.DataFrame:
+    """
+    Add per-trade charge components on the 1-lot basis (``chg_<component>``) and,
+    when dynamic quantities exist, on the traded-quantity basis (``dyn_chg_<component>``).
+    Uses the same entry/exit premiums the P&L simulation used (``entry_prem_used`` /
+    ``exit_prem_used``), so components always sum to ``fixed_charges`` / ``dynamic_charges``.
+    """
+    df = sim_df.copy()
+    bases = [("chg_", None)]
+    if "dynamic_qty" in df.columns:
+        bases.append(("dyn_chg_", "dynamic_qty"))
+    for prefix, qty_col in bases:
+        rows = []
+        for _, r in df.iterrows():
+            qty = int(r[qty_col]) if qty_col else lot_size
+            if include_charges:
+                rows.append(sizer.calculate_options_charges(float(r["entry_prem_used"]) * qty, float(r["exit_prem_used"]) * qty))
+            else:
+                rows.append({k: 0.0 for k, _ in CHARGE_COMPONENTS} | {"total": 0.0})
+        comp = pd.DataFrame(rows, index=df.index)
+        for key, _ in CHARGE_COMPONENTS:
+            df[f"{prefix}{key}"] = comp[key].round(2)
+        total_col = "dynamic_charges" if qty_col else "fixed_charges"
+        if total_col in df.columns:
+            drift = abs(float(comp["total"].sum()) - float(df[total_col].sum()))
+            if drift > 1.0:
+                print(f"WARNING: charge breakdown ({prefix}) differs from {total_col} by ₹{drift:,.2f}")
+    return df
+
+
+def _print_charges_summary(
+    sim_df: pd.DataFrame,
+    include_charges: bool,
+    slippage_pts: float,
+    slippage_pct: float,
+    dynamic: bool = False,
+) -> None:
+    """Print gross → charges → slippage → net for the primary sizing basis."""
+    prefix, gross_col, chg_col, slip_col, net_col, basis = (
+        ("dyn_chg_", "dynamic_gross_pnl", "dynamic_charges", "dynamic_slippage", "dynamic_pnl", "traded qty")
+        if dynamic and "dyn_chg_brokerage" in sim_df.columns
+        else ("chg_", "gross_pnl", "fixed_charges", "fixed_slippage", "pnl", "1 lot/trade")
+    )
+    n = len(sim_df)
+    gross = float(sim_df[gross_col].sum())
+    chg = float(sim_df[chg_col].sum())
+    slip = float(sim_df[slip_col].sum())
+    net = float(sim_df[net_col].sum())
+    slip_desc = f"{slippage_pct * 100:.2f}%/side of premium" if slippage_pct > 0 else f"{slippage_pts:g} pt round-trip"
+    print(f"\n--- Charges & Costs ({basis}; charges {'ON' if include_charges else 'OFF'}, slippage {slip_desc}) ---")
+    print(f"  Gross P&L              : ₹{gross:+,.2f}")
+    for key, label in CHARGE_COMPONENTS:
+        print(f"  - {label:<28}: ₹{float(sim_df[prefix + key].sum()):>11,.2f}")
+    print(f"  = Total charges        : ₹{chg:,.2f}  (₹{chg / n if n else 0:,.2f}/trade)")
+    print(f"  - Slippage             : ₹{slip:,.2f}  (₹{slip / n if n else 0:,.2f}/trade)")
+    print(f"  Net P&L                : ₹{net:+,.2f}  (costs = {((chg + slip) / gross * 100) if gross > 0 else 0:.1f}% of gross)")
+
+
+def _simulate_shared_wallet(
+    trades_df: pd.DataFrame,
+    sizer: PositionSizer,
+    initial_capital: float,
+    alloc_pct: float,
+    max_lots: int,
+    base_lots: int,
+    compounding: bool,
+    slippage_pts: float,
+    slippage_pct: float,
+    include_charges: bool,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+    """
+    Event-driven single shared wallet across all strategies.
+
+    Trades are replayed in time order (exits before entries at the same
+    timestamp). Each entry locks ``premium * qty`` of cash until its exit, so
+    concurrent positions from different strategies compete for the same pool.
+
+    Sizing at entry (realized equity = initial capital + closed net P&L):
+      - compounding: lots = floor(min(equity * alloc_pct, free_cash) / lot_cost),
+        clamped to [1, max_lots]
+      - fixed:       lots = base_lots
+    A trade whose lots cannot be paid from free cash is skipped.
+
+    Returns ``(filled_df, skipped_df, metrics)``; ``filled_df`` carries the same
+    ``dynamic_*`` columns as ``PositionSizer.simulate_compounding_backtest``.
+    """
+    units = sizer.units_per_lot
+    df = trades_df.copy().reset_index(drop=True)
+    df["_entry_ts"] = pd.to_datetime(df["entry_time"])
+    df["_exit_ts"] = pd.to_datetime(df["exit_time"])
+
+    events: list[tuple[Any, int, int]] = []  # (timestamp, 0=exit/1=entry, row index)
+    for i, r in df.iterrows():
+        events.append((r["_entry_ts"], 1, i))
+        events.append((r["_exit_ts"], 0, i))
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+
+    cash = float(initial_capital)
+    realized_equity = float(initial_capital)
+    locked: dict[int, float] = {}
+    fills: dict[int, dict[str, Any]] = {}
+    skipped: list[int] = []
+    max_concurrent = 0
+
+    for _, kind, i in events:
+        r = df.loc[i]
+        raw = r.get("entry_opt_price")
+        entry_prem = float(raw) if pd.notna(raw) and float(raw) > 0 else float(r["entry_spot"]) * 0.01
+        lot_cost = entry_prem * units
+
+        if kind == 1:  # entry
+            affordable = int(cash // lot_cost) if lot_cost > 0 else 0
+            if compounding:
+                target = int(min(realized_equity * alloc_pct, cash) // lot_cost) if lot_cost > 0 else 0
+                lots = min(max_lots, max(1, target))
+            else:
+                lots = base_lots
+            if lots > affordable:
+                skipped.append(i)
+                continue
+            cost = round(lot_cost * lots, 2)
+            cash -= cost
+            locked[i] = cost
+            max_concurrent = max(max_concurrent, len(locked))
+            fills[i] = {
+                "lots": lots,
+                "capital_before": round(realized_equity, 2),
+                "free_cash_before": round(cash + cost, 2),
+                "margin": cost,
+                "entry_prem": entry_prem,
+            }
+        elif i in fills:  # exit of a filled trade
+            f = fills[i]
+            qty = f["lots"] * units
+            opt_pts = float(r.get("opt_points", 0.0))
+            exit_prem = max(0.05, entry_prem + opt_pts)
+            gross = round(opt_pts * qty, 2)
+            chg = round(sizer.calculate_options_charges(entry_prem * qty, exit_prem * qty)["total"], 2) if include_charges else 0.0
+            slip_pts = (entry_prem + exit_prem) * slippage_pct if slippage_pct > 0 else slippage_pts
+            slip = round(slip_pts * qty, 2)
+            net = round(gross - chg - slip, 2)
+            cash += locked.pop(i) + net
+            realized_equity = round(realized_equity + net, 2)
+            f.update(qty=qty, gross=gross, chg=chg, slip=slip, net=net, equity=realized_equity,
+                     exit_prem=exit_prem, slip_pts=slip_pts, concurrent=len(locked))
+
+    filled_idx = sorted(fills, key=lambda k: (df.loc[k, "_exit_ts"], df.loc[k, "_entry_ts"]))
+    out = df.loc[filled_idx].copy()
+
+    # Fixed 1-lot reference columns (same basis as FIXED mode)
+    f_gross, f_chg, f_slip, f_net = [], [], [], []
+    for k in filled_idx:
+        f = fills[k]
+        g = round(float(df.loc[k, "opt_points"]) * units, 2)
+        c = round(sizer.calculate_options_charges(f["entry_prem"] * units, f["exit_prem"] * units)["total"], 2) if include_charges else 0.0
+        sl = round(f["slip_pts"] * units, 2)
+        f_gross.append(g); f_chg.append(c); f_slip.append(sl); f_net.append(round(g - c - sl, 2))
+    out["gross_pnl"] = f_gross
+    out["fixed_charges"] = f_chg
+    out["fixed_slippage"] = f_slip
+    out["pnl"] = f_net
+    out["fixed_equity"] = (initial_capital + out["pnl"].cumsum()).round(2)
+    out["entry_prem_used"] = [round(fills[k]["entry_prem"], 2) for k in filled_idx]
+    out["exit_prem_used"] = [round(fills[k]["exit_prem"], 2) for k in filled_idx]
+    out["slippage_pts_used"] = [round(fills[k]["slip_pts"], 4) for k in filled_idx]
+
+    out["capital_before"] = [fills[k]["capital_before"] for k in filled_idx]
+    out["free_cash_before"] = [fills[k]["free_cash_before"] for k in filled_idx]
+    out["dynamic_lots"] = [fills[k]["lots"] for k in filled_idx]
+    out["dynamic_qty"] = [fills[k]["qty"] for k in filled_idx]
+    out["dynamic_margin"] = [fills[k]["margin"] for k in filled_idx]
+    out["dynamic_gross_pnl"] = [fills[k]["gross"] for k in filled_idx]
+    out["dynamic_charges"] = [fills[k]["chg"] for k in filled_idx]
+    out["dynamic_slippage"] = [fills[k]["slip"] for k in filled_idx]
+    out["dynamic_pnl"] = [fills[k]["net"] for k in filled_idx]
+    out["dynamic_equity"] = [fills[k]["equity"] for k in filled_idx]
+    prev = out["dynamic_lots"].shift(1)
+    out["dynamic_action"] = [
+        "INITIAL" if pd.isna(p) else ("SCALE_UP" if l > p else ("STEP_DOWN" if l < p else "MAINTAIN"))
+        for l, p in zip(out["dynamic_lots"], prev)
+    ]
+    out["dynamic_peak"] = out["dynamic_equity"].cummax()
+    out["dynamic_dd_inr"] = out["dynamic_equity"] - out["dynamic_peak"]
+    out["dynamic_dd_pct"] = out["dynamic_dd_inr"] / out["dynamic_peak"] * 100
+    out = out.drop(columns=["_entry_ts", "_exit_ts"]).reset_index(drop=True)
+
+    skipped_df = df.loc[skipped].drop(columns=["_entry_ts", "_exit_ts"]).reset_index(drop=True)
+    fixed_eq_peak = out["fixed_equity"].cummax()
+    metrics = {
+        "initial_capital": float(initial_capital),
+        "fixed_net_pnl": float(out["pnl"].sum()),
+        "final_fixed_equity": float(initial_capital + out["pnl"].sum()),
+        "fixed_max_dd_pct": abs(float(((out["fixed_equity"] - fixed_eq_peak) / fixed_eq_peak * 100).min())) if len(out) else 0.0,
+        "dynamic_net_pnl": float(out["dynamic_pnl"].sum()),
+        "final_dynamic_equity": float(realized_equity),
+        "dynamic_max_dd_pct": abs(float(out["dynamic_dd_pct"].min())) if len(out) else 0.0,
+        "skipped_trades": len(skipped),
+        "max_concurrent_positions": max_concurrent,
+        "max_lots_reached": int(out["dynamic_lots"].max()) if len(out) else 0,
+        "avg_lots": round(float(out["dynamic_lots"].mean()), 2) if len(out) else 0.0,
+    }
+    return out, skipped_df, metrics
+
+
 def _run_strategy_on_df(
     strat: BaseStrategy,
     eval_df: pd.DataFrame,
@@ -201,6 +420,7 @@ def _run_strategy_on_df(
                 float(row["close"]),
                 "CE",
                 target_delta=float(strat.config.target_delta or 0.65),
+                as_of=row["date"],
             )
             current_trade = {
                 "strategy_id": strat.strategy_id,
@@ -232,6 +452,7 @@ def _run_strategy_on_df(
                     float(row["close"]),
                     "PE",
                     target_delta=entry_delta,
+                    as_of=row["date"],
                 )
             current_trade = {
                 "strategy_id": strat.strategy_id,
@@ -267,15 +488,19 @@ def run_portfolio_backtest(
     alloc_pct: float | None = None,
     max_lots: int | None = None,
     slippage_pts: float = 1.0,
-    slippage_pct: float = 0.0,
+    slippage_pct: float | None = None,
     include_charges: bool = True,
     leg: str = "BOTH",
     strategy_filter: str | None = None,
     tf_data_files: dict[int, str] | None = None,
     tag: str = "2026",
+    shared_wallet: bool = False,
 ) -> pd.DataFrame:
     """Run portfolio backtest across all enabled strategies in config/settings.yml."""
     cfg = get_settings()
+    if slippage_pct is None:
+        # Fraction per side; settings.yml stores a percent (0.5 -> 0.005)
+        slippage_pct = float(cfg.backtest_slippage_pct) / 100.0
     strategies = build_portfolio(cfg)
     if strategy_filter:
         strategies = [s for s in strategies if s.strategy_id == strategy_filter or s.name == strategy_filter]
@@ -378,7 +603,21 @@ def run_portfolio_backtest(
         alloc_pct=apct,
     )
 
-    if use_comp:
+    skipped_df = pd.DataFrame()
+    if shared_wallet:
+        sim_df, skipped_df, sz_metrics = _simulate_shared_wallet(
+            trades_df,
+            sizer,
+            initial_capital=cap,
+            alloc_pct=apct,
+            max_lots=mlots,
+            base_lots=cfg.sizing_base_lots,
+            compounding=use_comp,
+            slippage_pts=slippage_pts,
+            slippage_pct=slippage_pct,
+            include_charges=include_charges,
+        )
+    elif use_comp:
         sim_df, sz_metrics = sizer.simulate_compounding_backtest(
             trades_df,
             initial_capital=cap,
@@ -391,13 +630,14 @@ def run_portfolio_backtest(
     else:
         sim_df = trades_df.copy()
         gross_list, chg_list, slip_list, net_list = [], [], [], []
+        entry_used, exit_used, slip_pts_used = [], [], []
         for _, row in sim_df.iterrows():
             opt_pts = float(row.get("opt_points", 0.0))
             raw_opt = row.get("entry_opt_price")
             entry_prem = (
                 float(raw_opt)
                 if pd.notna(raw_opt) and float(raw_opt) > 0
-                else float(row.get("entry_spot", 24000.0)) * 0.008
+                else float(row.get("entry_spot", 24000.0)) * 0.01
             )
             exit_prem = max(0.05, entry_prem + opt_pts)
             f_gross = round(opt_pts * cfg.lot_size, 2)
@@ -415,7 +655,13 @@ def run_portfolio_backtest(
             chg_list.append(f_chg)
             slip_list.append(f_slip)
             net_list.append(f_net)
+            entry_used.append(round(entry_prem, 2))
+            exit_used.append(round(exit_prem, 2))
+            slip_pts_used.append(round(eff_slip_pts, 4))
 
+        sim_df["entry_prem_used"] = entry_used
+        sim_df["exit_prem_used"] = exit_used
+        sim_df["slippage_pts_used"] = slip_pts_used
         sim_df["gross_pnl"] = gross_list
         sim_df["fixed_charges"] = chg_list
         sim_df["fixed_slippage"] = slip_list
@@ -431,10 +677,27 @@ def run_portfolio_backtest(
             "fixed_max_dd_pct": abs(float(dd_pct_series.min())),
         }
 
+    if use_comp and not shared_wallet:
+        # simulate_compounding_backtest prices every trade at 1% of spot
+        sim_df["entry_prem_used"] = (sim_df["entry_spot"].astype(float) * 0.01).round(2)
+        sim_df["exit_prem_used"] = (sim_df["entry_prem_used"] + sim_df["opt_points"].astype(float)).clip(lower=0.05).round(2)
+        sim_df["slippage_pts_used"] = (
+            (sim_df["entry_prem_used"] + sim_df["exit_prem_used"]) * slippage_pct if slippage_pct > 0 else slippage_pts
+        )
+    sim_df = _attach_charge_breakdown(sim_df, sizer, cfg.lot_size, include_charges)
+
     # Summary Output
     print("\n" + "=" * 74)
     print(f"  PORTFOLIO BACKTEST SUMMARY: {cfg.portfolio_name}")
     print(f"  Period: {bt_start} to {bt_end} | Strategies: {len(strategies)} | Mode: {'DYNAMIC' if use_comp else 'FIXED'}")
+    if shared_wallet:
+        print(
+            f"  Wallet: SINGLE SHARED ("
+            + (f"DYNAMIC: alloc {apct:.0%} of equity/trade, max {mlots} lots" if use_comp else f"FIXED: {cfg.sizing_base_lots} lot(s)/trade")
+            + ") | "
+            f"Max concurrent positions: {sz_metrics['max_concurrent_positions']} | "
+            f"Skipped (insufficient cash): {sz_metrics['skipped_trades']}"
+        )
     print("=" * 74)
     total_trades = len(sim_df)
     wins = int((sim_df["pnl"] > 0).sum())
@@ -443,9 +706,12 @@ def run_portfolio_backtest(
     print(f"Starting Capital       : ₹{sz_metrics['initial_capital']:,.2f}")
     print(f"Fixed 1-Lot Net P&L    : ₹{sz_metrics['fixed_net_pnl']:+,.2f} (Final: ₹{sz_metrics['final_fixed_equity']:,.2f})")
     print(f"Max Drawdown (Fixed)   : {sz_metrics.get('fixed_max_dd_pct', 0.0):.2f}%")
-    if use_comp:
-        print(f"Dynamic Net P&L        : ₹{sz_metrics['dynamic_net_pnl']:+,.2f} (Final: ₹{sz_metrics['final_dynamic_equity']:,.2f})")
-        print(f"Max Drawdown (Dynamic) : {sz_metrics.get('dynamic_max_dd_pct', 0.0):.2f}%")
+    if use_comp or shared_wallet:
+        label = "Wallet" if shared_wallet else "Dynamic"
+        print(f"{label + ' Net P&L':<23}: ₹{sz_metrics['dynamic_net_pnl']:+,.2f} (Final: ₹{sz_metrics['final_dynamic_equity']:,.2f})")
+        print(f"{'Max Drawdown (' + label + ')':<23}: {sz_metrics.get('dynamic_max_dd_pct', 0.0):.2f}%")
+
+    _print_charges_summary(sim_df, include_charges, slippage_pts, slippage_pct, dynamic=use_comp)
 
     print("\n--- Per-Strategy Breakdown (1-Lot Base) ---")
     for sid, grp in sim_df.groupby("strategy_id"):
@@ -453,13 +719,19 @@ def run_portfolio_backtest(
         s_wins = int((grp["pnl"] > 0).sum())
         s_wr = (s_wins / s_trades) * 100 if s_trades else 0.0
         s_pnl = float(grp["pnl"].sum())
+        s_cost = float(grp["fixed_charges"].sum() + grp["fixed_slippage"].sum())
         s_label = str(grp["strategy_label"].iloc[0])
-        print(f"  {sid:<12} | {s_label:<32} | Trades: {s_trades:>4} | WR: {s_wr:>5.1f}% | P&L: ₹{s_pnl:>+10,.2f}")
+        wallet_str = f" | Wallet P&L: ₹{float(grp['dynamic_pnl'].sum()):>+12,.2f}" if shared_wallet else ""
+        print(f"  {sid:<12} | {s_label:<32} | Trades: {s_trades:>4} | WR: {s_wr:>5.1f}% | Net P&L: ₹{s_pnl:>+10,.2f} (costs ₹{s_cost:,.0f}){wallet_str}")
     print("=" * 74)
 
     out_path = os.path.join(os.path.dirname(__file__), "..", "data", f"portfolio_backtest_trades_{tag}.csv")
     sim_df.to_csv(out_path, index=False)
     print(f"\nSaved portfolio trade log to {out_path}")
+    if shared_wallet and not skipped_df.empty:
+        skip_path = os.path.join(os.path.dirname(__file__), "..", "data", f"portfolio_backtest_skipped_{tag}.csv")
+        skipped_df.to_csv(skip_path, index=False)
+        print(f"Saved {len(skipped_df)} skipped (insufficient cash) trades to {skip_path}")
 
     html_path = os.path.join(os.path.dirname(__file__), "..", "data", f"portfolio_backtest_report_{tag}.html")
     generate_report(
@@ -483,9 +755,20 @@ def main() -> None:
     parser.add_argument("--max-lots", type=int, default=None, help="Max lots cap")
     parser.add_argument("--leg", choices=["BOTH", "CE", "PE"], default="BOTH", help="Filter option leg")
     parser.add_argument("--strategy", type=str, default=None, help="Run only a specific strategy ID/name")
-    parser.add_argument("--slippage-pct", type=float, default=0.0, help="Per-side option slippage in percent (e.g. 0.5 for 0.5%%)")
+    parser.add_argument(
+        "--slippage-pct",
+        type=float,
+        default=None,
+        help="Per-side option slippage in percent (default: backtest.slippage_pct in settings.yml; 0 falls back to 1 pt round trip)",
+    )
     parser.add_argument("--tf-data", action="append", default=[], help="Override CSV for a timeframe as TF:PATH (e.g. 5:data/nifty_5minute_10yr.csv)")
     parser.add_argument("--tag", type=str, default="2026", help="Output filename tag")
+    parser.add_argument(
+        "--shared-wallet",
+        action="store_true",
+        help="Single shared wallet: replay trades in time order, lock premium per open position, "
+        "size from free cash (dynamic lots with --compounding or sizing.mode DYNAMIC, else base_lots), skip unaffordable trades",
+    )
     args = parser.parse_args()
 
     s_date = datetime.strptime(args.start_date, "%Y-%m-%d").date() if args.start_date else None
@@ -503,11 +786,12 @@ def main() -> None:
         initial_capital=args.initial_capital,
         alloc_pct=args.alloc_pct,
         max_lots=args.max_lots,
-        slippage_pct=args.slippage_pct / 100.0,
+        slippage_pct=(args.slippage_pct / 100.0) if args.slippage_pct is not None else None,
         leg=args.leg,
         strategy_filter=args.strategy,
         tf_data_files=tf_files or None,
         tag=args.tag,
+        shared_wallet=args.shared_wallet,
     )
 
 

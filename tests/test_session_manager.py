@@ -113,8 +113,10 @@ def test_preseed_historical_candles_success(monkeypatch):
         state_manager=mock_state,
     )
 
-    # sm.__init__ calls preseed_historical_candles(count=250) per unique timeframe and fetch_daily_pivots()
-    assert len(sm._candle_buffer) == 250
+    # sm.__init__ preseeds the effective warmup (max of global warmup_candles and any
+    # enabled strategy's params.warmup_candles) per unique timeframe, then fetch_daily_pivots()
+    expected = min(len(sample_records), sm._effective_warmup_candles(sm._s))
+    assert len(sm._candle_buffer) == expected
     assert mock_kite.historical_data.call_count == 1 + len(sm._candle_builders)
 
     # Check candle fields

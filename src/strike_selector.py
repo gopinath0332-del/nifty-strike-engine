@@ -381,8 +381,14 @@ def select_strike_by_delta_fallback(
     option_type: str,
     target_delta: float = 0.65,
     iv: float = 0.14,
+    as_of: datetime.date | None = None,
 ) -> tuple[str, float]:
-    """Offline analytical Black-Scholes delta fallback strike selector."""
+    """
+    Offline analytical Black-Scholes delta fallback strike selector.
+
+    ``as_of`` is the reference date for the expiry in the returned symbol
+    (defaults to today in IST). Backtests must pass the candle date.
+    """
     option_type = option_type.upper()
     if option_type not in ("CE", "PE"):
         raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
@@ -403,12 +409,16 @@ def select_strike_by_delta_fallback(
             best_strike = k
             best_prem = round(max(0.05, bs_price(spot, k, T, DEFAULT_RISK_FREE_RATE, iv, is_call)), 2)
 
-    expiry = get_expiry(roll_if_today=True)
+    expiry = get_expiry(roll_if_today=True, as_of=as_of)
     return f"NIFTY{expiry}{best_strike}{option_type}", best_prem
 
 
-def select_strike_fallback(spot: float, option_type: str) -> str:
-    """Offline analytical fallback strike formula."""
+def select_strike_fallback(
+    spot: float,
+    option_type: str,
+    as_of: datetime.date | None = None,
+) -> str:
+    """Offline analytical fallback strike formula (``as_of``: expiry reference date, default today)."""
     option_type = option_type.upper()
     if option_type not in ("CE", "PE"):
         raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
@@ -417,7 +427,7 @@ def select_strike_fallback(spot: float, option_type: str) -> str:
     offset = nearest_strike(spot * 0.01)
 
     strike = (atm + offset) if option_type == "CE" else (atm - offset)
-    expiry = get_expiry(roll_if_today=True)
+    expiry = get_expiry(roll_if_today=True, as_of=as_of)
     symbol = f"NIFTY{expiry}{strike}{option_type}"
     return symbol
 

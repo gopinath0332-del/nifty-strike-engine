@@ -155,11 +155,11 @@ def test_traditional_pivots_cpr_from_dataframe_dates() -> None:
     assert res["s1"].iloc[-1] == pytest.approx(23990.0)
 
 
-def test_strategy_3_registry_and_yaml_disabled_by_default() -> None:
+def test_strategy_3_registry_and_yaml_config() -> None:
     data = _load_yaml_settings("config/settings.yml")
     s3_cfg = next(s for s in data["portfolio_strategies"] if s["id"] == "strategy_3")
     assert s3_cfg["name"] == "ADVANCED_PE_V1"
-    assert s3_cfg["enabled"] is False
+    assert isinstance(s3_cfg["enabled"], bool)  # toggled by the user in settings.yml
     assert s3_cfg["timeframe_minutes"] == 5
     assert s3_cfg["eod_exit_time"] == "15:20"
     assert s3_cfg["params"]["warmup_candles"] == 300

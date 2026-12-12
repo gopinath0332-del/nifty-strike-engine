@@ -32,6 +32,7 @@ def test_yaml_settings_parsing() -> None:
     assert data["eod_exit_time"] == "15:20"
     assert data["skip_first_candle"] is False
     assert data["warmup_candles"] == 250
+    assert data["backtest_slippage_pct"] == 0.5
 
 
 def test_settings_load_with_mock_env(monkeypatch) -> None:

@@ -63,6 +63,10 @@ sizing:
   min_trades_per_scale: 40 # Minimum trade count on current tier before scaling up (Fixed-Ratio mode)
   step_down_dd_pct: 12.0 # Drawdown % from peak equity to trigger step-down (Fixed-Ratio mode)
 
+# Backtest Cost Assumptions (backtests only; live fills use real broker prices)
+backtest:
+  slippage_pct: 0.5 # Per-side slippage as % of option premium (0.5 = 0.5% on buy + 0.5% on sell)
+
 # Portfolio Configuration (Multi-Strategy Deployment — up to 7 strategies)
 portfolio:
   name: "NIFTY_PORTFOLIO_V1"
@@ -105,7 +109,7 @@ portfolio:
       name: "ADVANCED_PE_V1"
       label: "Strategy #3 — Advanced PE-Only"
       description: "5m PE-only Supertrend(10,3) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
-      enabled: false
+      enabled: true
       timeframe_minutes: 5
       max_trades_per_day: 1
       strike_selection_mode: "DELTA"

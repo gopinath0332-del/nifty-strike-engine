@@ -57,6 +57,7 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:20"` |
 | **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `false` / `250` |
 | **Sizing** | `sizing.mode` | `FIXED` |
+| **Backtest** | `backtest.slippage_pct` | `0.5` (% of premium per side) |
 | **Portfolio** | enabled strategies | `strategy_1` (5m, EOD 15:20), `strategy_2` (3m, EOD 15:10); `strategy_3` disabled |
 
 ---
@@ -116,8 +117,11 @@ All of these need a valid Kite token only for **fetching** data. Backtests run o
   venv/bin/python scripts/run_portfolio_backtest.py --data-file data/nifty_5minute_from2020.csv \
       --tf-data 3:data/nifty_3minute_from2020.csv --start-date 2021-01-01 --tag from2020
   ```
-  Flags: `--data-file`, `--tf-data TF:PATH` (repeatable), `--start-date`, `--end-date`, `--strategy`, `--leg {BOTH,CE,PE}`, `--compounding`, `--initial-capital`, `--alloc-pct`, `--max-lots`, `--slippage-pct`, `--tag` (default `2026`; **always set a custom tag for experiments**).
+  Flags: `--data-file`, `--tf-data TF:PATH` (repeatable), `--start-date`, `--end-date`, `--strategy`, `--leg {BOTH,CE,PE}`, `--compounding`, `--shared-wallet`, `--initial-capital`, `--alloc-pct`, `--max-lots`, `--slippage-pct`, `--tag` (default `2026`; **always set a custom tag for experiments**).
   Outputs: `data/portfolio_backtest_trades_<tag>.csv` and `data/portfolio_backtest_report_<tag>.html`.
+  `--shared-wallet` replays all strategies' trades in time order against **one cash pool**. Each open position locks `premium × qty` until it exits, entries are sized from free cash (dynamic lots with `--compounding`, else `sizing.base_lots`), and unaffordable trades are skipped and logged to `data/portfolio_backtest_skipped_<tag>.csv`. Prefer it over plain `--compounding`, which sizes overlapping trades as if each had the full equity and processes them in exit order (look-ahead).
+  **Shared wallet ≠ compounding:** `--shared-wallet` alone trades `sizing.base_lots` (1 lot) from one cash pool. Add `--compounding` only when dynamic lot sizing is explicitly requested.
+  **Charges are always included and shown:** every P&L figure is net of brokerage, STT, exchange, SEBI, stamp duty, GST (`PositionSizer.calculate_options_charges`) and slippage (`backtest.slippage_pct` in `settings.yml`, default **0.5% of premium per side**; `--slippage-pct` overrides, and `--slippage-pct 0` falls back to 1 pt round trip). The trade CSV carries `gross_pnl`, `fixed_charges`, `fixed_slippage` and per-component `chg_*` columns (`dyn_chg_*` for dynamic quantities). Each HTML report has a "Charges & Costs" section, and the console summary prints the breakdown. Keep both when changing the report or backtest.
 - **Legacy single-strategy V9 backtest** (2026 dataset only; compounding on by default):
   ```bash
   venv/bin/python scripts/run_backtest.py [--no-compounding] [--initial-capital N] [--alloc-pct F] [--max-lots N] [--slippage-pts F] [--no-charges]

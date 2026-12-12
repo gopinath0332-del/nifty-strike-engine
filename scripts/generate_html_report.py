@@ -675,6 +675,9 @@ def generate_report(
                 <td>₹{row['est_entry_prem']:.1f}</td>
                 <td>₹{row['est_exit_prem']:.1f}</td>
                 <td>₹{row['margin_used']:,.2f}</td>
+                <td>₹{float(row.get('gross_pnl', pnl)):+,.2f}</td>
+                <td class="loss">-₹{float(row.get('fixed_charges', 0.0)):,.2f}</td>
+                <td class="loss">-₹{float(row.get('fixed_slippage', 0.0)):,.2f}</td>
                 <td>{pnl_badge}</td>
                 <td><span class="reason-tag">{row['exit_reason']}</span></td>
             </tr>
@@ -797,9 +800,123 @@ def generate_report(
                     <th onclick="sortTable(8)">Est. Entry (1%) ⬍</th>
                     <th onclick="sortTable(9)">Est. Exit ⬍</th>
                     <th onclick="sortTable(10)">Margin ({lot_size} Qty) ⬍</th>
-                    <th onclick="sortTable(11)">Net P&amp;L (₹) ⬍</th>
-                    <th onclick="sortTable(12)">Exit Reason ⬍</th>
+                    <th onclick="sortTable(11)">Gross P&amp;L ⬍</th>
+                    <th onclick="sortTable(12)">Charges ⬍</th>
+                    <th onclick="sortTable(13)">Slippage ⬍</th>
+                    <th onclick="sortTable(14)">Net P&amp;L (₹) ⬍</th>
+                    <th onclick="sortTable(15)">Exit Reason ⬍</th>
                 </tr>"""
+
+    # ------------------------------------------------------------------
+    # Charges & Costs section (always rendered)
+    # ------------------------------------------------------------------
+    _chg_components = [
+        ("brokerage", "Brokerage", "₹20 per order (₹40 round trip)"),
+        ("stt", "STT", "0.15% of sell value"),
+        ("exchange", "Exchange txn charges", "0.03553% of turnover"),
+        ("sebi", "SEBI turnover fee", "₹10 per crore"),
+        ("stamp", "Stamp duty", "0.003% of buy value"),
+        ("gst", "GST", "18% on brokerage + exchange + SEBI"),
+    ]
+    if has_dynamic and "dynamic_charges" in df.columns:
+        _cp, _gcol, _ccol, _scol, _ncol = "dyn_chg_", "dynamic_gross_pnl", "dynamic_charges", "dynamic_slippage", "dynamic_pnl"
+        _basis = "traded quantity (dynamic lots)"
+    else:
+        _cp, _gcol, _ccol, _scol, _ncol = "chg_", "gross_pnl", "fixed_charges", "fixed_slippage", "pnl"
+        _basis = f"1 lot ({lot_size} qty) per trade"
+    has_charge_cols = all(c in df.columns for c in (_ccol, _scol))
+    if has_charge_cols:
+        _n = max(1, len(df))
+        _chg_total = float(df[_ccol].sum())
+        _slip_total = float(df[_scol].sum())
+        _net_total = float(df[_ncol].sum())
+        _gross_total = float(df[_gcol].sum()) if _gcol in df.columns else _net_total + _chg_total + _slip_total
+        _cost_total = _chg_total + _slip_total
+        _cost_pct_gross = (_cost_total / _gross_total * 100) if _gross_total > 0 else 0.0
+        _has_components = all(f"{_cp}{k}" in df.columns for k, _, _ in _chg_components)
+        comp_rows = []
+        if _has_components:
+            for key, name, rule in _chg_components:
+                v = float(df[f"{_cp}{key}"].sum())
+                comp_rows.append(
+                    f"<tr><td><strong>{name}</strong></td><td style='color:var(--text-muted);'>{rule}</td>"
+                    f"<td class='loss'>₹{v:,.2f}</td><td>₹{v / _n:,.2f}</td>"
+                    f"<td>{(v / _cost_total * 100) if _cost_total else 0:.1f}%</td></tr>"
+                )
+        comp_rows.append(
+            f"<tr style='border-top:2px solid var(--border);'><td><strong>Total statutory + brokerage</strong></td><td></td>"
+            f"<td class='loss'><strong>₹{_chg_total:,.2f}</strong></td><td><strong>₹{_chg_total / _n:,.2f}</strong></td>"
+            f"<td>{(_chg_total / _cost_total * 100) if _cost_total else 0:.1f}%</td></tr>"
+        )
+        comp_rows.append(
+            f"<tr><td><strong>Slippage</strong></td><td style='color:var(--text-muted);'>modelled fill slippage</td>"
+            f"<td class='loss'>₹{_slip_total:,.2f}</td><td>₹{_slip_total / _n:,.2f}</td>"
+            f"<td>{(_slip_total / _cost_total * 100) if _cost_total else 0:.1f}%</td></tr>"
+        )
+        strat_cost_rows = []
+        if has_portfolio:
+            for sid, grp in df.groupby("strategy_id"):
+                g_n = len(grp)
+                g_gross = float(grp[_gcol].sum()) if _gcol in grp.columns else 0.0
+                g_chg = float(grp[_ccol].sum())
+                g_slip = float(grp[_scol].sum())
+                g_net = float(grp[_ncol].sum())
+                strat_cost_rows.append(
+                    f"<tr><td><span class='reason-tag'>{sid}</span></td><td>{g_n}</td>"
+                    f"<td class='{'profit' if g_gross >= 0 else 'loss'}'>₹{g_gross:+,.2f}</td>"
+                    f"<td class='loss'>₹{g_chg:,.2f}</td><td class='loss'>₹{g_slip:,.2f}</td>"
+                    f"<td>₹{(g_chg + g_slip) / max(1, g_n):,.2f}</td>"
+                    f"<td class='{'profit' if g_net >= 0 else 'loss'}'><strong>₹{g_net:+,.2f}</strong></td>"
+                    f"<td>{((g_chg + g_slip) / g_gross * 100) if g_gross > 0 else 0:.1f}%</td></tr>"
+                )
+        strat_cost_html = f"""
+            <div class="panel" style="overflow-x:auto;">
+                <div class="panel-title">🧩 Costs by Strategy</div>
+                <table style="font-size:12.5px;">
+                    <thead><tr><th>Strategy</th><th>Trades</th><th>Gross P&amp;L</th><th>Charges</th><th>Slippage</th><th>Cost / Trade</th><th>Net P&amp;L</th><th>Costs % of Gross</th></tr></thead>
+                    <tbody>{"".join(strat_cost_rows)}</tbody>
+                </table>
+            </div>""" if strat_cost_rows else ""
+        charges_section_html = f"""
+    <div class="section-header">💸 Charges &amp; Costs <span style="font-size:11.5px; font-weight:400; color:var(--text-muted);">— basis: {_basis}; all P&amp;L figures in this report are net of these costs</span></div>
+    <div class="grid-cards">
+        <div class="card">
+            <div class="card-label">Gross P&amp;L (before costs)</div>
+            <div class="card-val {'profit' if _gross_total >= 0 else 'loss'}">₹{_gross_total:+,.2f}</div>
+            <div class="card-sub">{len(df)} trades</div>
+        </div>
+        <div class="card">
+            <div class="card-label">Brokerage &amp; Taxes</div>
+            <div class="card-val loss">-₹{_chg_total:,.2f}</div>
+            <div class="card-sub">₹{_chg_total / _n:,.2f} per trade</div>
+        </div>
+        <div class="card">
+            <div class="card-label">Slippage</div>
+            <div class="card-val loss">-₹{_slip_total:,.2f}</div>
+            <div class="card-sub">₹{_slip_total / _n:,.2f} per trade</div>
+        </div>
+        <div class="card">
+            <div class="card-label">Net P&amp;L (after costs)</div>
+            <div class="card-val {'profit' if _net_total >= 0 else 'loss'}">₹{_net_total:+,.2f}</div>
+            <div class="card-sub">Costs = <strong>{_cost_pct_gross:.1f}%</strong> of gross</div>
+        </div>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(440px, 1fr)); gap:20px; margin-bottom:24px;">
+        <div class="panel" style="overflow-x:auto;">
+            <div class="panel-title">🧾 Charges Breakdown</div>
+            <table style="font-size:12.5px;">
+                <thead><tr><th>Component</th><th>Rule</th><th>Total</th><th>Per Trade</th><th>Share of Costs</th></tr></thead>
+                <tbody>{"".join(comp_rows)}</tbody>
+            </table>
+        </div>
+        {strat_cost_html}
+    </div>
+    """
+    else:
+        charges_section_html = """
+    <div class="section-header">💸 Charges &amp; Costs</div>
+    <div class="panel" style="margin-bottom:24px;">This trade log has no charge columns, so P&amp;L may be <strong>gross of brokerage, taxes and slippage</strong>. Re-run the backtest to include charges.</div>
+    """
 
     # HTML Document Template
     html_content = f"""<!DOCTYPE html>
@@ -1133,6 +1250,8 @@ def generate_report(
             <div class="card-sub">Max Consecutive Run</div>
         </div>
     </div>
+
+    {charges_section_html}
 
     {strategy_section_html}
 

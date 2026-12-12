@@ -149,6 +149,14 @@ The engine supports running multiple NIFTY options strategies (up to 7) as a sin
   ```bash
   python scripts/run_portfolio_backtest.py
   python scripts/run_portfolio_backtest.py --data-file data/nifty_5minute_5yr.csv --start-date 2021-11-29 --tag 5yr
+
+  # Costs: every P&L is net of brokerage, STT, exchange/SEBI fees, stamp duty, GST and slippage
+  # (backtest.slippage_pct in settings.yml, default 0.5% of premium per side; override with --slippage-pct)
+
+  # Single shared wallet: all strategies draw from one cash pool, open positions lock their premium
+  python scripts/run_portfolio_backtest.py --shared-wallet --compounding \
+      --data-file data/nifty_5minute_from2020.csv --tf-data 3:data/nifty_3minute_from2020.csv \
+      --start-date 2020-01-01 --tag shared_wallet_from2020
   ```
 
 ---

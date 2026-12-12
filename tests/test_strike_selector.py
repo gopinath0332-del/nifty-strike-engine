@@ -246,3 +246,22 @@ def test_select_by_delta_offline_fallback() -> None:
     sym_pe, prem_pe = selector.select_by_delta(25000.0, "PE", target_delta=0.65)
     assert sym_pe.startswith("NIFTY") and sym_pe.endswith("PE")
     assert prem_pe > 0
+
+
+def test_offline_fallbacks_use_as_of_for_expiry() -> None:
+    """Backtests pass the candle date: symbols must carry that week's expiry, not today's."""
+    import datetime as _dt
+
+    from src.strike_selector import (
+        get_expiry,
+        select_strike_by_delta_fallback,
+        select_strike_fallback,
+    )
+
+    as_of = _dt.date(2020, 1, 2)  # Thursday-expiry era
+    expected = get_expiry(roll_if_today=True, as_of=as_of)
+    assert expected.endswith("20")
+
+    sym, _ = select_strike_by_delta_fallback(12200.0, "CE", target_delta=0.65, as_of=as_of)
+    assert sym.startswith(f"NIFTY{expected}")
+    assert select_strike_fallback(12200.0, "PE", as_of=as_of).startswith(f"NIFTY{expected}")

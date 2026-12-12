@@ -143,6 +143,11 @@ def _load_yaml_settings(yaml_path: str | None = None) -> dict:
     if "step_down_dd_pct" in sz:
         parsed["sizing_step_down_dd_pct"] = float(sz["step_down_dd_pct"])
 
+    # Backtest cost assumptions
+    bt = doc.get("backtest", {}) or {}
+    if "slippage_pct" in bt:
+        parsed["backtest_slippage_pct"] = float(bt["slippage_pct"])
+
     # Portfolio settings
     pf = doc.get("portfolio", {})
     if isinstance(pf, dict):
@@ -270,6 +275,9 @@ class Settings(BaseSettings):
     sizing_profit_step_per_lot: float = 40000.0
     sizing_min_trades_per_scale: int = 40
     sizing_step_down_dd_pct: float = 12.0
+
+    # Backtest cost assumptions (percent per side of option premium)
+    backtest_slippage_pct: float = 0.5
 
     # Portfolio settings
     portfolio_name: str = "NIFTY_PORTFOLIO_V1"
