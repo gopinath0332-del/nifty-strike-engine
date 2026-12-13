@@ -152,5 +152,25 @@ portfolio:
         rsi_overbought: 70.0
         bb_length: 15
         bb_mult: 3.0
-
-
+    - id: "strategy_5"
+      name: "GAP_UP_CALL_V1"
+      label: "Strategy #5 — Gap Up Call"
+      description: "5m CE-only Supertrend(10,1.8) + RSI(20) > 68 + daily Pivot R1 + BB(20,3.3) breakout + green candle; exit on ST flip, -13% option SL or EOD 15:20"
+      enabled: true
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        entry_start_time: "09:15"
+        require_green_candle: true # entry also needs close > open
+        initial_sl_pct: 0.13 # option stop-loss 13% below entry
+        st_atr_period: 10
+        st_factor: 1.8
+        rsi_length: 20
+        rsi_overbought: 68.0
+        bb_length: 20
+        bb_mult: 3.3

@@ -66,7 +66,7 @@ nifty-strike-engine/
 │   └── strategies/               # Portfolio strategy plugins (base, registry, V9, Williams %R CE, Advanced PE, Momentum Breakout CE)
 ├── scripts/                      # Backtests, data fetch, auto-login, ops CLIs
 ├── tests/                        # pytest suite (broker/webhooks mocked)
-├── docs/                         # STRATEGY#1-4.md, REQUIREMENT.MD, improvements.md
+├── docs/                         # STRATEGY#1-5.md, REQUIREMENT.MD, improvements.md
 ├── deploy/                       # systemd units & Pi setup
 └── pine/                         # Original TradingView reference script
 ```
