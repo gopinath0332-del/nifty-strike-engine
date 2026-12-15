@@ -13,6 +13,7 @@ from src.strategies.advanced_pe import AdvancedPEStrategy
 from src.strategies.base import BaseStrategy
 from src.strategies.base_v9 import BaseV9Strategy
 from src.strategies.momentum_breakout_ce import MomentumBreakoutCEStrategy
+from src.strategies.overbought_zone_ce import OverboughtZoneCEStrategy
 from src.strategies.williams_r_ce import WilliamsRCEStrategy
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ _STRATEGY_REGISTRY: dict[str, type[BaseStrategy]] = {
     "MOMENTUM_BREAKOUT_CE_V1": MomentumBreakoutCEStrategy,
     "strategy_5": MomentumBreakoutCEStrategy,
     "GAP_UP_CALL_V1": MomentumBreakoutCEStrategy,
+    "strategy_6": OverboughtZoneCEStrategy,
+    "OVERBOUGHT_ZONE_CE_V1": OverboughtZoneCEStrategy,
 }
 
 

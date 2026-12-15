@@ -30,6 +30,7 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | [`advanced_pe.py`](src/strategies/advanced_pe.py) | `strategy_3` / `ADVANCED_PE_V1`: 5m PE-only, EMA200/CCI/CPR filters (currently `enabled: false`) |
 | [`momentum_breakout_ce.py`](src/strategies/momentum_breakout_ce.py) | `strategy_4` / `MOMENTUM_BREAKOUT_CE_V1`: 3m CE-only V9 rules, Supertrend(10,2.3), BB(15,3), entries from 09:30, EOD 15:10 |
 | (same file, `require_green_candle`) | `strategy_5` / `GAP_UP_CALL_V1`: 5m CE-only V9 rules + green candle (close > open), Supertrend(10,1.8), RSI(20) > 68, BB(20,3.3), option SL -13% (no trailing), EOD 15:20 |
+| [`overbought_zone_ce.py`](src/strategies/overbought_zone_ce.py) | `strategy_6` / `OVERBOUGHT_ZONE_CE_V1`: 3m CE-only V9 rules + CCI(20) > 280 + Williams %R(14) > -15, Supertrend(10,2), RSI(14) > 78, BB(20,3), option SL -15% (no trailing), EOD 15:20 (currently `enabled: false`, see doc) |
 
 **To add a strategy:**
 1. Subclass `BaseStrategy` in `src/strategies/<name>.py` and read tunables from `self.config.params`.
@@ -98,7 +99,7 @@ Gotchas:
 
 ### Keep Docs in Sync
 When CLI flags, `config/settings.yml` keys, or core strategy/runtime behaviour change, update [`README.md`](README.md) and the relevant `docs/` file:
-- [`docs/STRATEGY#1.md`](docs/STRATEGY%231.md), [`docs/STRATEGY#2.md`](docs/STRATEGY%232.md), [`docs/STRATEGY#3.md`](docs/STRATEGY%233.md), [`docs/STRATEGY#4.md`](docs/STRATEGY%234.md), and [`docs/STRATEGY#5.md`](docs/STRATEGY%235.md): per-strategy rules
+- [`docs/STRATEGY#1.md`](docs/STRATEGY%231.md), [`docs/STRATEGY#2.md`](docs/STRATEGY%232.md), [`docs/STRATEGY#3.md`](docs/STRATEGY%233.md), [`docs/STRATEGY#4.md`](docs/STRATEGY%234.md), [`docs/STRATEGY#5.md`](docs/STRATEGY%235.md), and [`docs/STRATEGY#6.md`](docs/STRATEGY%236.md): per-strategy rules
 - [`docs/REQUIREMENT.MD`](docs/REQUIREMENT.MD): original requirements
 - [`docs/improvements.md`](docs/improvements.md): roadmap and status
 

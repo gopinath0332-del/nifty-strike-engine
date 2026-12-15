@@ -174,3 +174,31 @@ portfolio:
         rsi_overbought: 68.0
         bb_length: 20
         bb_mult: 3.3
+    - id: "strategy_6"
+      name: "OVERBOUGHT_ZONE_CE_V1"
+      label: "Strategy #6 — Overbought Zone"
+      description: "3m CE-only Supertrend(10,2) + RSI(14) > 78 + CCI(20) > 280 + Williams %R(14) > -15 + daily Pivot R1 + BB(20,3) breakout; exit on ST flip, -15% option SL or EOD 15:20"
+      # DISABLED: adds only ~₹25k net (6% of portfolio profit) but deepens portfolio max drawdown
+      # 38.67% -> 44.95% and worsens 2021 (-₹7.6k -> -₹16.3k); profit rests on 5 EOD-held trades.
+      # See docs/STRATEGY#6.md (Backtest C).
+      enabled: false
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        entry_start_time: "09:15"
+        initial_sl_pct: 0.15 # option stop-loss 15% below entry (no trailing)
+        st_atr_period: 10
+        st_factor: 2.0
+        rsi_length: 14
+        rsi_overbought: 78.0
+        cci_length: 20
+        cci_threshold: 280.0
+        williams_r_length: 14
+        williams_r_threshold: -15.0
+        bb_length: 20
+        bb_mult: 3.0
