@@ -120,7 +120,8 @@ def test_portfolio_backtest_runs_sensex_strategy_only_from_the_sensex_path(tmp_p
              "date": t0.date(), "option_type": "CE", "symbol": "SENSEXTEST", "entry_time": t0,
              "exit_time": t0 + pd.Timedelta(minutes=30), "entry_spot": 80000.0, "exit_spot": 80100.0,
              "entry_opt_price": 500.0, "opt_points": 50.0, "exit_reason": "ST Flip Exit", "rsi": 72.0, "r1": 80000.0, "upper_bb": 80050.0, "spot_points": 100.0, "holding_bars": 6}]
-    monkeypatch.setattr(rsb, "run", lambda *a, **k: list(fake))
+    # One fake trade per enabled SENSEX strategy (strategy_7 and strategy_8), tagged with that strategy's id.
+    monkeypatch.setattr(rsb, "run", lambda cfg_s, *a, **k: [{**fake[0], "strategy_id": cfg_s.id}])
     sx = tmp_path / "sx.csv"
     pd.DataFrame({"date": ["2026-03-10 09:15:00+05:30"], "open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0],
                   "volume": [0]}).to_csv(sx, index=False)

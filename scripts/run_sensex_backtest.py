@@ -99,6 +99,7 @@ def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float, target_delta: float 
         rsi_length=int(p["rsi_length"]),
         bb_length=int(p["bb_length"]),
         bb_mult=float(p["bb_mult"]),
+        williams_r_length=int(p["williams_r_length"]) if p.get("williams_r_length") is not None else None,
     ).reset_index(drop=True)
     target = float(p.get("target_premium", 500.0))
     trades: list[dict[str, Any]] = []
@@ -138,6 +139,7 @@ def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float, target_delta: float 
             "bear_trend": bool(row.get("bear_trend", False)),
             "rsi": nn("rsi"), "upper_bb": nn("bb_upper"), "lower_bb": nn("bb_lower"),
             "r1": nn("r1"), "s1": nn("s1"), "cpr_width_pct": nn("cpr_width_pct"),
+            "williams_r": nn("williams_r"),
         }
         sig = strat.evaluate(candle, ind)
         if cur is not None and sig.exit_ce:
@@ -173,7 +175,8 @@ def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float, target_delta: float 
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Strategy #7 Sensex CE backtest")
+    ap = argparse.ArgumentParser(description="Sensex CE strategy backtest (strategy_7 / strategy_8)")
+    ap.add_argument("--strategy", default="strategy_7", help="Sensex strategy id from settings.yml (default strategy_7)")
     ap.add_argument("--data-file", default="data/sensex_5minute_from2020.csv")
     ap.add_argument("--start-date", default="2020-01-01")
     ap.add_argument("--end-date", default=None)
@@ -183,13 +186,14 @@ def main() -> None:
     ap.add_argument("--cpr-wide", type=float, default=None, help="Override params.cpr_wide_threshold")
     ap.add_argument("--sl-pct", type=float, default=None, help="Override option stop-loss fraction (0 = no stop)")
     ap.add_argument("--no-tsl", action="store_true", help="Fixed stop only: no trailing steps")
+    ap.add_argument("--tsl", default=None, help="Override trailing steps as TRIGGER,MOVE fractions, e.g. 0.15,0.10")
     ap.add_argument("--slippage-pct", type=float, default=None, help="Per-side %% of premium (default: settings)")
     ap.add_argument("--initial-capital", type=float, default=None)
     ap.add_argument("--tag", default="s7_sensex")
     a = ap.parse_args()
 
     cfg = get_settings()
-    cfg_s = next(s for s in cfg.portfolio_strategies if s.id == "strategy_7")
+    cfg_s = next(s for s in cfg.portfolio_strategies if s.id == a.strategy)
     if a.premium is not None:
         cfg_s.params["target_premium"] = a.premium
     if a.cpr_wide is not None:
@@ -200,6 +204,8 @@ def main() -> None:
             cfg_s.params["initial_sl_pct"] = a.sl_pct
     if a.no_tsl:
         cfg_s.params["tsl_trigger_pct"] = cfg_s.params["tsl_move_pct"] = 0.0
+    if a.tsl:
+        cfg_s.params["tsl_trigger_pct"], cfg_s.params["tsl_move_pct"] = (float(x) for x in a.tsl.split(","))
     slip = (a.slippage_pct if a.slippage_pct is not None else cfg.backtest_slippage_pct) / 100.0
     cap = float(a.initial_capital or cfg.sizing_initial_capital)
 
@@ -231,7 +237,7 @@ def main() -> None:
     dd = abs(float(((sim["fixed_equity"] - sim["fixed_equity"].cummax()) / sim["fixed_equity"].cummax()).min())) * 100
     wins = int((sim["pnl"] > 0).sum())
     print("=" * 74)
-    print(f"  STRATEGY #7 SENSEX CE BACKTEST | {start} to {end} | IV {a.iv:.0%} | strike: {f"premium ~{a.premium}" if a.premium is not None else f"delta {a.delta if a.delta is not None else cfg_s.target_delta}" if (a.delta is not None or cfg_s.strike_selection_mode == "DELTA") else "premium ~" + str(cfg_s.params["target_premium"])} | CPR wide filter: {cfg_s.params.get('cpr_wide_threshold', 'off')}")
+    print(f"  {cfg_s.label} ({cfg_s.id}) SENSEX BACKTEST | {start} to {end} | IV {a.iv:.0%} | strike: {f"premium ~{a.premium}" if a.premium is not None else f"delta {a.delta if a.delta is not None else cfg_s.target_delta}" if (a.delta is not None or cfg_s.strike_selection_mode == "DELTA") else "premium ~" + str(cfg_s.params["target_premium"])} | CPR wide filter: {cfg_s.params.get('cpr_wide_threshold', 'off')}")
     print("=" * 74)
     print(f"Trades: {len(sim)} (Wins: {wins}, Win Rate: {wins / len(sim) * 100:.1f}%) | 1 lot = {SENSEX_LOT} units")
     print(f"Avg entry premium : {rs(float(sim['entry_prem_used'].mean()), 2)}")
@@ -250,7 +256,7 @@ def main() -> None:
     out = os.path.join(base, f"portfolio_backtest_trades_{a.tag}.csv")
     sim.drop(columns=["year", "expiry"]).to_csv(out, index=False)
     html = os.path.join(base, f"portfolio_backtest_report_{a.tag}.html")
-    generate_report(csv_path=out, html_path=html, symbol_label="SENSEX (Strategy #7)",
+    generate_report(csv_path=out, html_path=html, symbol_label=f"SENSEX ({cfg_s.label})",
                     lot_size_override=SENSEX_LOT, sizing_mode="FIXED")
     print(f"\nSaved {out}\nSaved {html}")
 

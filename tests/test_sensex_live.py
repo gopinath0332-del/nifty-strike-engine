@@ -161,7 +161,7 @@ def test_sensex_index_ticks_build_candles_and_route_to_the_sensex_strategy(monke
     sm = SessionManager(settings=_mock_settings(), kite_client=kite, notifier=MagicMock(),
                         firestore=MagicMock(), state_manager=MagicMock())
     sensex = [s for s in sm._slots if s.underlying == "SENSEX"]
-    assert [s.strategy.strategy_id for s in sensex] == ["strategy_7"]
+    assert [s.strategy.strategy_id for s in sensex] == ["strategy_7", "strategy_8"]
     assert sm._ul_by_token == {265: "SENSEX"}
     assert sensex[0].order_manager._ul.exchange == "BFO"
 
@@ -194,9 +194,13 @@ def test_closed_sensex_candle_evaluates_only_sensex_slots_with_sensex_pivots_and
     slot.strategy.compute_indicators = MagicMock(return_value=(None, {"rsi": 72.0}))
     slot.strategy.evaluate = MagicMock(return_value=MagicMock(ce_entry=True, pe_entry=False, exit_ce=False, exit_pe=False, exit_reason=""))
     slot.order_manager.handle_ce_entry = MagicMock()
-    others = [s for s in sm._slots if s is not slot]
+    others = [s for s in sm._slots if s.underlying != "SENSEX"]
     for o in others:
         o.strategy.evaluate = MagicMock()
+    siblings = [s for s in sm._slots if s.underlying == "SENSEX" and s is not slot]  # strategy_8
+    for o in siblings:
+        o.strategy.compute_indicators = MagicMock(return_value=(None, {"rsi": 72.0}))
+        o.strategy.evaluate = MagicMock(return_value=MagicMock(ce_entry=False, pe_entry=False, exit_ce=False, exit_pe=False, exit_reason=""))
 
     candle = Candle(timestamp=(t0 + timedelta(minutes=150)).astimezone(timezone.utc), open=80100.0, high=80200.0,
                     low=80050.0, close=80150.0, volume=0)
@@ -205,6 +209,8 @@ def test_closed_sensex_candle_evaluates_only_sensex_slots_with_sensex_pivots_and
     assert slot.strategy.compute_indicators.call_args.kwargs["daily_pivots"] is pivots
     assert slot.order_manager.handle_ce_entry.call_args.kwargs["spot"] == 80123.0  # Sensex spot, not NIFTY's 24000
     assert all(o.strategy.evaluate.call_count == 0 for o in others)
+    assert siblings and all(o.strategy.evaluate.call_count == 1 for o in siblings)  # every SENSEX slot sees the candle
+    assert all(o.strategy.compute_indicators.call_args.kwargs["daily_pivots"] is pivots for o in siblings)
 
 
 def _bs_chain(spot: float, iv: float = 0.14, only_from: float = 0.0) -> MagicMock:

@@ -3,6 +3,9 @@ src/strategies/momentum_breakout_ce.py
 ======================================
 Strategy #4: Momentum Breakout CE (MOMENTUM_BREAKOUT_CE_V1).
 Also runs Strategy #7: Sensex CE (SENSEX_CE_V1) with ``params.cpr_wide_threshold``.
+Also runs Strategy #8: Sensex Narrow-CPR CE (SENSEX_NARROW_CPR_CE_V1) with
+``params.cpr_narrow_threshold``, ``params.rsi_max`` and ``params.williams_r_length`` /
+``params.williams_r_threshold``.
 Also runs Strategy #5: Gap Up Call (GAP_UP_CALL_V1), 5m, with
 ``params.require_green_candle: true`` (entry also needs close > open)
 and an option stop-loss / stepped TSL when ``params.initial_sl_pct`` is set.
@@ -26,7 +29,10 @@ from __future__ import annotations
 from datetime import date, time
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
+
 from src.candle_builder import Candle
+from src.indicators import williams_r
 from src.signal_engine import IST, SignalResult
 from src.strategies.base_v9 import BaseV9Strategy
 from src.strategies.williams_r_ce import SteppedTrailingStop
@@ -55,6 +61,19 @@ class MomentumBreakoutCEStrategy(BaseV9Strategy):
                 step_move_pct=float(p.get("tsl_move_pct", 0.0)),
             )
 
+    def compute_indicators(
+        self,
+        df: pd.DataFrame,
+        daily_pivots: dict[str, float] | None = None,
+    ) -> tuple[pd.DataFrame, dict[str, Any]]:
+        annotated, indicators = super().compute_indicators(df, daily_pivots)
+        wr_len = self.config.params.get("williams_r_length")
+        if wr_len is not None:  # Strategy #8 only
+            annotated = williams_r(annotated, int(wr_len))
+            last = annotated["williams_r"].iloc[-1]
+            indicators["williams_r"] = float(last) if pd.notna(last) else None
+        return annotated, indicators
+
     def evaluate(self, candle: Candle, indicators: dict[str, Any]) -> SignalResult:
         result = self._engine.evaluate(candle, indicators)
         result.pe_entry = False  # CE-only
@@ -70,6 +89,20 @@ class MomentumBreakoutCEStrategy(BaseV9Strategy):
         if wide_at is not None:
             width = indicators.get("cpr_width_pct")
             if width is None or width >= float(wide_at):
+                result.ce_entry = False
+        # Strategy #8 filters; an unknown indicator value blocks entry.
+        p = self.config.params
+        if p.get("cpr_narrow_threshold") is not None:
+            width = indicators.get("cpr_width_pct")
+            if width is None or width > float(p["cpr_narrow_threshold"]):  # narrow = width <= threshold
+                result.ce_entry = False
+        if p.get("rsi_max") is not None:
+            rsi_val = indicators.get("rsi")
+            if rsi_val is None or rsi_val >= float(p["rsi_max"]):
+                result.ce_entry = False
+        if p.get("williams_r_threshold") is not None:
+            wr = indicators.get("williams_r")
+            if wr is None or wr <= float(p["williams_r_threshold"]):
                 result.ce_entry = False
 
         if result.exit_reason.startswith("EOD"):
