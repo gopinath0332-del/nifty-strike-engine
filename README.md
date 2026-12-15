@@ -177,7 +177,7 @@ python scripts/run_portfolio_backtest.py --shared-wallet \
 | Gross P&L | +₹10,79,512 |
 | Charges / slippage | −₹1,53,912 / −₹2,15,143 (34% of gross) |
 | **Net P&L** | **+₹7,10,457** (₹1,00,000 → ₹8,10,457) |
-| Max drawdown | ₹49,143 (25.4% of the ₹1 lakh wallet), Jun 2020 → Feb 2021 |
+| Max drawdown | ₹49,143 (25.4% from the ₹1,93,185 equity peak; ~49% of the ₹1 lakh start), Jun 2020 → Feb 2021 |
 | Max concurrent positions | 6 (no trade skipped for lack of cash) |
 
 | Strategy | Trades | Win rate | Net P&L |
@@ -210,7 +210,9 @@ Lone days are almost all Strategy #1 (468 days, −₹49,620); #2–#5 never tra
 | **Minimum** | **~₹1.3 lakh** |
 | **Realistic**, allowing a drawdown ~1.5× the backtest worst, modelled SENSEX prices and live slippage/outages | **₹1.5–1.75 lakh** |
 
-Average premium per trade has roughly doubled since 2020 (₹5,588 → ~₹12,500 in 2025–26), so use recent years. The same trades with a larger start give a smaller percentage drawdown: ₹1.5 lakh → 20.2%, ₹2 lakh → 16.8%. Recalculate if you add strategies, move to DYNAMIC sizing, lot sizes change, or the broker blocks extra margin on overnight NRML positions. These are backtest figures, not financial advice.
+Average premium per trade has roughly doubled since 2020 (₹5,588 → ~₹12,500 in 2025–26), so use recent years. The same trades with a larger start give a smaller percentage drawdown: ₹1.5 lakh → 20.2%, ₹2 lakh → 16.8%. The percentage also depends on the start date: starting 1 Jan 2021 instead, the worst drop is a smaller ₹37,890 but 32.7%, because it hits early (₹1,16,045 peak in Apr 2021 → ₹78,155 in Jun 2021), before profits build a cushion. Recalculate if you add strategies, move to DYNAMIC sizing, lot sizes change, or the broker blocks extra margin on overnight NRML positions. These are backtest figures, not financial advice.
+
+**Per-strategy lots.** In FIXED mode each strategy trades `portfolio.strategies[*].lots` lots (default and production value `1`). Raise it per strategy as the account grows, sizing each one so a stop-out loses about 1–2% of the account (lots × lot size × premium × SL%). Check the result with `scripts/run_portfolio_backtest.py --shared-wallet --tag <name>`, which replays each strategy's `lots` from one cash pool. The plain (non-shared-wallet) path ignores `lots` and prints a note. DYNAMIC mode ignores `lots`.
 
 ---
 

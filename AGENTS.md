@@ -62,7 +62,7 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | **Bollinger Bands** | `length` / `multiplier` | `20` / `2.0` |
 | **Timing (IST)** | `candle_interval_minutes` / `entry_cutoff_time` / `eod_exit_time` | `5` / `"14:45"` / `"15:20"` |
 | **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `false` / `250` |
-| **Sizing** | `sizing.mode` | `FIXED` |
+| **Sizing** | `sizing.mode` / per-strategy `portfolio.strategies[*].lots` (FIXED mode; replayed by `--shared-wallet`) | `FIXED` / `1` for every strategy |
 | **Backtest** | `backtest.slippage_pct` | `0.5` (% of premium per side) |
 | **Portfolio** | enabled strategies | `strategy_1` (5m, EOD 15:20), `strategy_2` (3m, EOD 15:10), `strategy_3` (5m PE-only), `strategy_4` (3m, entries from 09:30, EOD 15:10), `strategy_5` (5m, green candle, EOD 15:20), `strategy_7` (5m, **SENSEX** CE, EOD 15:20), `strategy_8` (5m, **SENSEX** narrow-CPR CE, EOD 15:20); `strategy_6` disabled |
 

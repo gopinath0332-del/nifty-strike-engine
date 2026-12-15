@@ -84,3 +84,13 @@ def test_fixed_mode_uses_base_lots() -> None:
     filled, _, m = _sim(trades, capital=100000.0, compounding=False)
     assert list(filled["dynamic_lots"]) == [1]
     assert m["dynamic_net_pnl"] == 5.0 * UNITS
+
+
+def test_fixed_mode_uses_per_strategy_lots() -> None:
+    trades = [
+        {**_trade("s1", "2026-01-05 09:30:00", "2026-01-05 11:00:00", 100.0, 10.0), "lots": 2},
+        {**_trade("s2", "2026-01-06 09:30:00", "2026-01-06 11:00:00", 100.0, 10.0), "lots": 1},
+    ]
+    filled, skipped, _ = _sim(trades, capital=100000.0, compounding=False)
+    assert list(filled["dynamic_lots"]) == [2, 1]
+    assert skipped.empty

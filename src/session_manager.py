@@ -194,6 +194,7 @@ class SessionManager:
                 position_sizer=self._sizer,
                 use_broker_balance=settings.sizing_use_broker_balance,
                 sizing_mode=settings.sizing_mode,
+                lots=strat.config.lots,
                 strike_selection_mode=strat.config.strike_selection_mode,
                 target_delta=strat.config.target_delta,
                 product=settings.product,

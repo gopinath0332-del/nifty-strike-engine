@@ -169,6 +169,7 @@ class StrategyConfig(BaseModel):
     enabled: bool = True
     timeframe_minutes: int = 5
     max_trades_per_day: int = 1
+    lots: int = 1  # FIXED-mode lot count for this strategy (DYNAMIC mode ignores it)
     strike_selection_mode: str = "DELTA"
     target_delta: float = 0.65
     entry_cutoff_time: str = "14:45"
@@ -190,6 +191,8 @@ class StrategyConfig(BaseModel):
                 raise ValueError(f"{self.id}.{field_name} must be HH:MM, got '{val}'")
         if self.timeframe_minutes < 1:
             raise ValueError(f"{self.id}.timeframe_minutes must be >= 1, got {self.timeframe_minutes}")
+        if self.lots < 1:
+            raise ValueError(f"{self.id}.lots must be >= 1, got {self.lots}")
         if self.strike_selection_mode not in ("DELTA", "PREMIUM"):
             raise ValueError(f"{self.id}.strike_selection_mode must be DELTA or PREMIUM")
         if not (0.05 <= self.target_delta <= 0.95):

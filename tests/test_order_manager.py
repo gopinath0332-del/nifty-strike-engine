@@ -759,3 +759,20 @@ def test_exit_still_sells_when_broker_positions_unknown():
 
     assert om.handle_exit(reason="ST Flip Exit") is True
     assert kite.place_order.call_args.kwargs["transaction_type"] == "SELL"
+
+
+def test_fixed_mode_orders_strategy_lots():
+    mock_kite = MagicMock()
+    mock_kite.margins.return_value = {"available": {"live_balance": 100000.0, "cash": 100000.0}}
+    mock_kite.place_order.return_value = "ORDER_1"
+    mock_kite.orders.return_value = [{"order_id": "ORDER_1", "average_price": 245.0}]
+    order_mgr = OrderManager(
+        kite=mock_kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=65,
+        live_order_placement=True, state_manager=MagicMock(), lots=2,
+    )
+    order_mgr._buy(
+        symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+        candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST),
+        indicators={"rsi": 75.0, "upper_bb": 24500.0, "r1": 24520.0}, estimated_ltp=245.0,
+    )
+    assert mock_kite.place_order.call_args.kwargs["quantity"] == 130

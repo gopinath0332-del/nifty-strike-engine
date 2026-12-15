@@ -215,7 +215,7 @@ def _simulate_shared_wallet(
     Sizing at entry (realized equity = initial capital + closed net P&L):
       - compounding: lots = floor(min(equity * alloc_pct, free_cash) / lot_cost),
         clamped to [1, max_lots]
-      - fixed:       lots = base_lots
+      - fixed:       lots = the strategy's `lots` (settings.yml), else base_lots
     A trade whose lots cannot be paid from free cash is skipped.
 
     Returns ``(filled_df, skipped_df, metrics)``; ``filled_df`` carries the same
@@ -254,7 +254,7 @@ def _simulate_shared_wallet(
                 target = int(min(realized_equity * alloc_pct, cash) // lot_cost) if lot_cost > 0 else 0
                 lots = min(max_lots, max(1, target))
             else:
-                lots = base_lots
+                lots = int(r["lots"]) if "lots" in df.columns else base_lots  # per-strategy `lots:` from settings.yml
             if lots > affordable:
                 skipped.append(i)
                 continue
@@ -627,6 +627,10 @@ def run_portfolio_backtest(
 
     trades_df = pd.DataFrame(all_trades)
     trades_df = trades_df.sort_values(by=["exit_time", "entry_time"]).reset_index(drop=True)
+    trades_df["lots"] = trades_df["strategy_id"].map({s.strategy_id: s.config.lots for s in strategies}).fillna(1).astype(int)
+    if not shared_wallet and (trades_df["lots"] > 1).any():
+        # shortcut: per-strategy lots are only replayed by --shared-wallet; add them here if the plain path is needed again
+        print("\n  NOTE: per-strategy `lots` > 1 are ignored without --shared-wallet (every trade sized at 1 lot).")
 
     # Shared Portfolio Capital Pool Simulation
     cap = float(initial_capital if initial_capital is not None else cfg.sizing_initial_capital)
@@ -735,7 +739,7 @@ def run_portfolio_backtest(
     if shared_wallet:
         print(
             f"  Wallet: SINGLE SHARED ("
-            + (f"DYNAMIC: alloc {apct:.0%} of equity/trade, max {mlots} lots" if use_comp else f"FIXED: {cfg.sizing_base_lots} lot(s)/trade")
+            + (f"DYNAMIC: alloc {apct:.0%} of equity/trade, max {mlots} lots" if use_comp else "FIXED: per-strategy lots " + str(dict(zip(sim_df["strategy_id"], sim_df["lots"]))))
             + ") | "
             f"Max concurrent positions: {sz_metrics['max_concurrent_positions']} | "
             f"Skipped (insufficient cash): {sz_metrics['skipped_trades']}"

@@ -91,6 +91,7 @@ class OrderManager:
         position_sizer: PositionSizer | None = None,
         use_broker_balance: bool = True,
         sizing_mode: str = "FIXED",
+        lots: int = 1,
         strike_selection_mode: str = "DELTA",
         target_delta: float = 0.65,
         product: str = KiteConnect.PRODUCT_MIS,
@@ -115,7 +116,8 @@ class OrderManager:
         self._engine = signal_engine
         self._notify = notifier
         self._base_qty = lot_size
-        self._qty    = lot_size
+        self._lots   = max(1, int(lots))
+        self._qty    = lot_size * self._lots
         self._live   = live_order_placement
         self._strategy_id = strategy_id
         self._strategy_name = strategy_name
@@ -767,7 +769,7 @@ class OrderManager:
                 rs(capital, 2), self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
             )
         else:
-            self._qty = self._base_qty
+            self._qty = self._base_qty * self._lots
 
         required_margin = round(premium_estimate * self._qty, 2)
 

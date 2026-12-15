@@ -78,6 +78,7 @@ portfolio:
       enabled: true # Set to false to disable this strategy in live & backtest
       timeframe_minutes: 5
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
@@ -90,6 +91,7 @@ portfolio:
       enabled: true
       timeframe_minutes: 3
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
@@ -112,6 +114,7 @@ portfolio:
       enabled: true
       timeframe_minutes: 5
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
@@ -139,6 +142,7 @@ portfolio:
       enabled: true
       timeframe_minutes: 3
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
@@ -159,6 +163,7 @@ portfolio:
       enabled: true
       timeframe_minutes: 5
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
@@ -184,6 +189,7 @@ portfolio:
       enabled: false
       timeframe_minutes: 3
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.65
       entry_cutoff_time: "14:45"
@@ -210,6 +216,7 @@ portfolio:
       enabled: true
       timeframe_minutes: 5
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.50 # backtest sweep 0.30-0.90: best net P&L per point of drawdown, see docs/STRATEGY#7.md
       entry_cutoff_time: "14:45"
@@ -239,6 +246,7 @@ portfolio:
       enabled: true
       timeframe_minutes: 5
       max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
       strike_selection_mode: "DELTA"
       target_delta: 0.55 # sweep 0.30-0.90 x IV 11/14/18%: best worst-case net P&L per point of drawdown (docs/STRATEGY#8.md)
       entry_cutoff_time: "14:45"
