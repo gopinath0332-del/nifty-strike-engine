@@ -237,15 +237,16 @@ def test_select_by_delta_ce_and_pe_with_mock_kite() -> None:
     assert pe_ltp > 0
 
 
-def test_select_by_delta_offline_fallback() -> None:
-    selector = StrikeSelector(kite=None)
-    sym_ce, prem_ce = selector.select_by_delta(25000.0, "CE", target_delta=0.65)
-    assert sym_ce.startswith("NIFTY") and sym_ce.endswith("CE")
-    assert prem_ce > 0
+def test_live_selector_never_invents_a_symbol() -> None:
+    """Without live quotes the offline symbol (e.g. NIFTY22DEC2626000CE) is not a real Kite contract: skip, don't order it."""
+    from src.strike_selector import StrikeSelectionError
 
-    sym_pe, prem_pe = selector.select_by_delta(25000.0, "PE", target_delta=0.65)
-    assert sym_pe.startswith("NIFTY") and sym_pe.endswith("PE")
-    assert prem_pe > 0
+    selector = StrikeSelector(kite=None)
+    for opt in ("CE", "PE"):
+        with pytest.raises(StrikeSelectionError):
+            selector.select_by_delta(25000.0, opt, target_delta=0.65)
+        with pytest.raises(StrikeSelectionError):
+            selector.select_by_premium(25000.0, opt)
 
 
 def test_offline_fallbacks_use_as_of_for_expiry() -> None:

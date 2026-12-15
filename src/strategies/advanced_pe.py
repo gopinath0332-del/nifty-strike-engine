@@ -52,6 +52,7 @@ class AdvancedPEStrategy(BaseStrategy):
             eod_exit=time(*config.eod_exit_hhmm),
             state_manager=state_manager,
             skip_first_candle=config.skip_first_candle,
+            max_trades_per_day=config.max_trades_per_day,
         )
         params = config.params or {}
         self.st_atr_period = int(params.get("st_atr_period", 10))
@@ -171,7 +172,7 @@ class AdvancedPEStrategy(BaseStrategy):
         if (
             candle_time >= self._engine.entry_cutoff
             or self._engine.position is not None
-            or self._engine.trade_today != 0
+            or self._engine.trade_today >= self._engine.max_trades_per_day
         ):
             return result
 

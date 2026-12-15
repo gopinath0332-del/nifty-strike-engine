@@ -41,6 +41,7 @@ class BaseV9Strategy(BaseStrategy):
             skip_first_candle=config.skip_first_candle,
             rsi_overbought=self._param_or_setting("rsi_overbought", 70.0),
             rsi_oversold=self._param_or_setting("rsi_oversold", 30.0),
+            max_trades_per_day=config.max_trades_per_day,
         )
 
     @property

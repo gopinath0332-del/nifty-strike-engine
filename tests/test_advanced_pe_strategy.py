@@ -162,7 +162,7 @@ def test_strategy_3_registry_and_yaml_config() -> None:
     assert isinstance(s3_cfg["enabled"], bool)  # toggled by the user in settings.yml
     assert s3_cfg["timeframe_minutes"] == 5
     assert s3_cfg["eod_exit_time"] == "15:20"
-    assert s3_cfg["params"]["warmup_candles"] == 300
+    assert s3_cfg["params"]["warmup_candles"] == 500
 
     strat = create_strategy(StrategyConfig(**s3_cfg))
     assert isinstance(strat, AdvancedPEStrategy)

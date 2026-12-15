@@ -289,3 +289,23 @@ def test_custom_rsi_oversold_threshold() -> None:
 def test_invalid_rsi_thresholds_rejected(ob: float, os_: float) -> None:
     with pytest.raises(ValueError):
         SignalEngine(rsi_overbought=ob, rsi_oversold=os_)
+
+
+def test_max_trades_per_day_caps_entries() -> None:
+    """The config value must do something: 1 blocks the second entry of the day, 2 allows it."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+    from src.candle_builder import Candle as _Candle
+    from src.signal_engine import SignalEngine as _Engine
+
+    ist = _tz(_td(hours=5, minutes=30))
+    breakout = {"bull_trend": True, "bear_trend": False, "rsi": 75.0, "r1": 24900.0, "s1": 24500.0,
+                "upper_bb": 24950.0, "lower_bb": 24400.0}
+    for cap, expect_second in ((1, False), (2, True)):
+        eng = _Engine(max_trades_per_day=cap)
+        c1 = _Candle(open=24950, high=25010, low=24940, close=25000, volume=0, timestamp=_dt(2026, 11, 26, 10, 0, tzinfo=ist))
+        assert eng.evaluate(c1, breakout).ce_entry
+        eng.on_entry_filled("CE")
+        eng.on_exit_filled()
+        c2 = _Candle(open=24950, high=25010, low=24940, close=25000, volume=0, timestamp=_dt(2026, 11, 26, 11, 0, tzinfo=ist))
+        assert eng.evaluate(c2, breakout).ce_entry is expect_second

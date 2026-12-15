@@ -118,7 +118,7 @@ portfolio:
       eod_exit_time: "15:20"
       skip_first_candle: false
       params:
-        warmup_candles: 300
+        warmup_candles: 500 # EMA(200) needs a long window to match the backtest's full-history value
         st_atr_period: 10
         st_factor: 3.0
         ema_length: 200

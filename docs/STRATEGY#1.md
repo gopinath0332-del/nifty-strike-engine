@@ -80,7 +80,7 @@ strike_selection:
 2. **Candidate Scan:** Filters CE (or PE) strikes within `±1500` points of current NIFTY spot and fetches live LTPs in a single batch call.
 3. **Implied Volatility & Delta:** For each strike with `LTP > 0`, solves Black-Scholes IV (Newton-Raphson with bisection fallback, `r = 6.5%`) and computes option Delta (`calculate_greeks`).
 4. **Closest-Match Selection:** Picks the strike whose `|Delta|` is closest to `target_delta` (`0.65`). Since NIFTY strikes are spaced every `50` points, an exact `0.650` match is never required—the engine always picks the nearest available strike (e.g., `0.63` or `0.67`).
-5. **Offline / API Fallback:** If Kite instruments or live LTP quotes are unavailable, `select_strike_by_delta_fallback` analytically selects the nearest `50`-point strike using Black-Scholes (`IV = 14%`, `DTE = 4 days`) so execution never stalls.
+5. **No live quotes:** If Kite instruments or live LTP quotes are unavailable, the entry is skipped with a Discord error (`StrikeSelectionError`). The offline `select_strike_by_delta_fallback` (Black-Scholes, `IV = 14%`, `DTE = 4 days`) is used by backtests only: its symbol names are not real Kite tradingsymbols, so live orders for them would be rejected.
 
 ---
 

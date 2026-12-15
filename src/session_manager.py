@@ -294,8 +294,10 @@ class SessionManager:
             )
             for tf in unique_timeframes
         }
+        # Buffers hold the whole warmup: EMA(200) on a short window drifts from the backtest's full-history value.
+        buf_len = max(300, self._effective_warmup_candles(settings))
         self._candle_buffers: dict[int, deque[dict]] = {
-            tf: deque(maxlen=300) for tf in unique_timeframes
+            tf: deque(maxlen=buf_len) for tf in unique_timeframes
         }
         self._primary_timeframe: int = (
             settings.candle_interval_minutes
@@ -311,7 +313,7 @@ class SessionManager:
         self._ul_builders: dict[tuple[str, int], CandleBuilder] = {
             k: CandleBuilder(interval_minutes=k[1], market_hours_only=settings.enforce_market_hours) for k in extra_tfs
         }
-        self._ul_buffers: dict[tuple[str, int], deque[dict]] = {k: deque(maxlen=300) for k in extra_tfs}
+        self._ul_buffers: dict[tuple[str, int], deque[dict]] = {k: deque(maxlen=buf_len) for k in extra_tfs}
         self._ul_pivots: dict[str, dict[str, float] | None] = {k[0]: None for k in extra_tfs}
         self._ul_spot: dict[str, float] = {k[0]: 0.0 for k in extra_tfs}
         self._ul_by_token: dict[int, str] = {get_underlying(n).spot_token: n for n in self._ul_pivots}
@@ -527,7 +529,7 @@ class SessionManager:
             return 0
 
         now_ist = datetime.now(tz=IST)
-        from_dt = now_ist.date() - timedelta(days=10)
+        from_dt = now_ist.date() - timedelta(days=max(10, count // 25))  # 500 5m candles need ~7 trading days
 
         all_buffers = [("NIFTY", tf, buf) for tf, buf in self._candle_buffers.items()]
         all_buffers += [(ul_name, tf, buf) for (ul_name, tf), buf in self._ul_buffers.items()]
@@ -966,7 +968,7 @@ class SessionManager:
             tsl = getattr(strat, "trailing_stop", None)
             if om.open_symbol is not None:
                 if tsl is not None and not tsl.is_active and om.entry_price:
-                    tsl.reset(om.entry_price)
+                    tsl.reset(om.entry_price, highest_price=self._saved_highest_price(slot))
                 if tsl is not None:
                     tok = self._resolve_option_token(om, om.open_symbol)
                     if tok is not None:
@@ -986,6 +988,19 @@ class SessionManager:
                 logger.info("Subscribed option token(s) for tick SL/TSL: %s", added)
             except Exception as exc:
                 logger.warning("Failed to subscribe option token(s) %s: %s", added, exc)
+
+    @staticmethod
+    def _saved_highest_price(slot: _StrategySlot) -> float | None:
+        """Highest option price saved for the slot's open position (restores the trailing-stop step after a restart)."""
+        try:
+            pos = slot.state_manager.load_active_position() if slot.state_manager else None
+        except Exception as exc:
+            logger.debug("Could not read saved highest price for %s: %s", slot.strategy.strategy_id, exc)
+            return None
+        if not isinstance(pos, dict) or pos.get("symbol") != slot.order_manager.open_symbol:
+            return None
+        hp = pos.get("highest_price")
+        return float(hp) if isinstance(hp, (int, float)) else None
 
     def _handle_option_sl_exit(
         self,
@@ -1040,7 +1055,14 @@ class SessionManager:
                     opt_ts: datetime = tick.get("timestamp") or datetime.now(tz=timezone.utc)
                     if opt_ltp > 0:
                         for slot in list(self._option_tokens.get(tok, [])):
+                            tsl = getattr(slot.strategy, "trailing_stop", None)
+                            step_before = tsl.current_step if tsl is not None else 0
                             should_exit, reason = slot.strategy.on_option_tick(opt_ltp)
+                            if tsl is not None and tsl.current_step > step_before and slot.state_manager:
+                                try:  # only on a step-up, so a few file writes per trade
+                                    slot.state_manager.record_highest_price(tsl.highest_price)
+                                except Exception as exc:
+                                    logger.warning("Could not save trailing-stop high for %s: %s", slot.strategy.strategy_id, exc)
                             if should_exit:
                                 threading.Thread(
                                     target=self._handle_option_sl_exit,
@@ -1143,6 +1165,14 @@ class SessionManager:
                     self._candles_evaluated_today = 0
                     self._session_date = c_date
                 self._candles_evaluated_today += 1
+
+            # After a mid-session restart the preseed already holds this slot's partial candle (Kite returns
+            # the forming bar); the live one only saw ticks since the restart. Merge them into one bar.
+            if buf and buf[-1]["timestamp"] == ist_ts:
+                prev = buf.pop()
+                candle.open = prev["open"]
+                candle.high = max(candle.high, prev["high"])
+                candle.low = min(candle.low, prev["low"])
 
             # Append candle to rolling buffer
             buf.append({

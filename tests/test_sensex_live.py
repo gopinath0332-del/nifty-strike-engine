@@ -77,11 +77,6 @@ def test_sensex_selector_never_falls_back_to_a_nifty_symbol() -> None:
             80000.0, "CE", mode="PREMIUM", current_date=TODAY, target_premium=500.0)
 
 
-def test_nifty_selector_keeps_its_offline_fallback() -> None:
-    sym, _ = StrikeSelector(kite=None).select(24500.0, "CE", mode="PREMIUM")
-    assert sym.startswith("NIFTY")
-
-
 def _sensex_om(kite: MagicMock, live: bool = True) -> tuple[OrderManager, MagicMock, SignalEngine]:
     notifier, engine = MagicMock(), SignalEngine()
     om = OrderManager(

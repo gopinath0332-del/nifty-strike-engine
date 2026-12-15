@@ -578,3 +578,40 @@ def test_overnight_position_of_one_strategy_is_not_adopted_by_another(monkeypatc
     owners = {slot.strategy.strategy_id: slot.order_manager.open_symbol for slot in sm._slots}
     assert owners["strategy_2"] == sym
     assert [sid for sid, s in owners.items() if s == sym] == ["strategy_2"]
+
+
+def test_restart_mid_candle_merges_preseeded_partial_bar(monkeypatch):
+    """Restart at 10:02: preseed holds a partial 10:00 bar, the live 10:00 bar only saw ticks after 10:02. One bar, not two."""
+    from src.candle_builder import Candle
+
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 2, 0, tzinfo=IST))
+    settings = _mock_settings()
+    for cfg in settings.portfolio_strategies:
+        cfg.enabled = False
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+    tf = sm._primary_timeframe
+    ts = datetime(2026, 11, 26, 10, 0, tzinfo=IST)
+    buf = sm._candle_buffers[tf]
+    buf.append({"open": 24000, "high": 24050, "low": 23980, "close": 24020, "volume": 0, "timestamp": ts, "date": ts.date()})
+
+    live = Candle(timestamp=ts, open=24020, high=24040, low=23950, close=24030, volume=0)
+    sm._process_closed_candle(live, tf)
+
+    assert len(buf) == 1
+    assert {k: buf[-1][k] for k in ("open", "high", "low", "close")} == {"open": 24000, "high": 24050, "low": 23950, "close": 24030}
+    assert live.open == 24000  # strategies (e.g. the green-candle check) see the merged bar
+
+
+def test_candle_buffers_hold_the_full_warmup(monkeypatch):
+    """A 300-bar cap made live EMA(200) differ from the backtest; buffers must keep every warmup candle."""
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    sm = SessionManager(settings=_mock_settings(), kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+    warmup = sm._effective_warmup_candles(sm._s)
+    assert warmup >= 500  # strategy_3's EMA(200)
+    assert all(b.maxlen >= warmup for b in [*sm._candle_buffers.values(), *sm._ul_buffers.values()])

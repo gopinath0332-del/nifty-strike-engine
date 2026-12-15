@@ -139,6 +139,14 @@ class StateManager:
             state["strategy_name"] = strategy_name
         self.save_state(state)
 
+    def record_highest_price(self, highest_price: float) -> None:
+        """Save the open position's highest option price, so a restart keeps the trailing stop's ratchet."""
+        state = self.load_active_position()
+        if state is None:
+            return
+        state["highest_price"] = float(highest_price)
+        self.save_state(state)
+
     def record_exit(self) -> None:
         """
         Removes the active position json file when a position exits.

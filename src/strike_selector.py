@@ -13,8 +13,9 @@ Selection Modes:
      - Identifies target weekly expiry (current week; rolls to next week if today is expiry day).
      - Scans option chain candidate strikes around ATM via Kite LTP batch API.
      - Picks the strike whose live market price (LTP) is closest to target premium.
-  3. Fallback / Offline Mode:
+  3. Offline helpers (backtests only, never live orders):
      - Analytical Black-Scholes delta strike (or ATM +/- 1% of spot), rounded to nearest 50.
+       Their symbols are labels, not real Kite tradingsymbols.
 """
 
 from __future__ import annotations
@@ -96,7 +97,8 @@ def nearest_strike(value: float, step: int = 50) -> int:
 
 
 class StrikeSelectionError(RuntimeError):
-    """No tradable contract could be chosen from live data (non-NIFTY underlyings never fall back to NIFTY symbols)."""
+    """No tradable contract could be chosen from live data. The selector never invents a symbol: the offline
+    ``select_strike*_fallback`` helpers build names Kite does not list, so they are for backtests only."""
 
 
 # ======================================================================
@@ -108,8 +110,8 @@ class StrikeSelector:
     Intelligent Strike Selector using Zerodha Kite Connect live option chain quotes.
 
     ``underlying`` picks the option exchange and contract name (NIFTY/NFO by default,
-    SENSEX/BFO for Strategy #7). The offline fallbacks only exist for NIFTY; for any
-    other underlying a missing live quote raises ``StrikeSelectionError`` instead.
+    SENSEX/BFO for Strategy #7). A missing live quote raises ``StrikeSelectionError``
+    for every underlying; the entry is skipped with a Discord error.
     """
 
     def __init__(self, kite: KiteConnect | None = None, underlying: str | Underlying = "NIFTY") -> None:
@@ -257,10 +259,7 @@ class StrikeSelector:
             current_date=current_date, roll_if_today=roll_if_today,
         )
         if not ltp_data:
-            if self._ul.name != "NIFTY":
-                raise StrikeSelectionError(f"No live {self._ul.name} {option_type} quotes for strike selection")
-            fallback_sym = select_strike_fallback(spot, option_type)
-            return fallback_sym, target_premium
+            raise StrikeSelectionError(f"No live {self._ul.name} {option_type} quotes for strike selection")
 
         best_symbol = None
         best_diff = float("inf")
@@ -293,10 +292,7 @@ class StrikeSelector:
             )
             return best_symbol, best_ltp
 
-        if self._ul.name != "NIFTY":
-            raise StrikeSelectionError(f"No priced {self._ul.name} {option_type} contract found")
-        fallback_sym = select_strike_fallback(spot, option_type)
-        return fallback_sym, target_premium
+        raise StrikeSelectionError(f"No priced {self._ul.name} {option_type} contract found")
 
     def select_by_delta(
         self,
@@ -326,9 +322,7 @@ class StrikeSelector:
             current_date=current_date, roll_if_today=roll_if_today,
         )
         if not ltp_data or not target_expiry:
-            if self._ul.name != "NIFTY":
-                raise StrikeSelectionError(f"No live {self._ul.name} {option_type} quotes for strike selection")
-            return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)
+            raise StrikeSelectionError(f"No live {self._ul.name} {option_type} quotes for strike selection")
 
         eval_dt = now_dt or datetime.datetime.now(tz=IST)
         if eval_dt.tzinfo is None:
@@ -380,9 +374,7 @@ class StrikeSelector:
             )
             return best_symbol, best_ltp
 
-        if self._ul.name != "NIFTY":
-            raise StrikeSelectionError(f"No priced {self._ul.name} {option_type} contract found")
-        return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)
+        raise StrikeSelectionError(f"No priced {self._ul.name} {option_type} contract found")
 
     def select(
         self,

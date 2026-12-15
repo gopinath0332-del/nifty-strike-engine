@@ -24,6 +24,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from config.settings import get_settings
+from src.formatting import inr, rs
 from src.indicators import apply_all
 from src.signal_engine import SignalEngine
 from src.strike_selector import select_strike
@@ -241,18 +242,18 @@ def main():
     print("-" * 75)
 
     comparisons = [
-        ("Net P&L (₹)", f"₹{m3['net_pnl']:+,.2f}", f"₹{m5['net_pnl']:+,.2f}", f"₹{m5['net_pnl'] - m3['net_pnl']:+,.2f}"),
+        ("Net P&L (₹)", f"{rs(m3['net_pnl'], 2, sign=True)}", f"{rs(m5['net_pnl'], 2, sign=True)}", f"{rs(m5['net_pnl'] - m3['net_pnl'], 2, sign=True)}"),
         ("Overall Win Rate", f"{m3['win_rate']:.1f}% ({m3['wins']}W/{m3['losses']}L)", f"{m5['win_rate']:.1f}% ({m5['wins']}W/{m5['losses']}L)", f"{m5['win_rate'] - m3['win_rate']:+.1f}%"),
         ("Profit Factor", f"{m3['profit_factor']:.2f}", f"{m5['profit_factor']:.2f}", f"{m5['profit_factor'] - m3['profit_factor']:+.2f}"),
-        ("CE Trades Win Rate / P&L", f"{m3['ce_wr']:.1f}% (₹{m3['ce_pnl']:+,.0f})", f"{m5['ce_wr']:.1f}% (₹{m5['ce_pnl']:+,.0f})", f"{m5['ce_pnl'] - m3['ce_pnl']:+,.0f}"),
-        ("PE Trades Win Rate / P&L", f"{m3['pe_wr']:.1f}% (₹{m3['pe_pnl']:+,.0f})", f"{m5['pe_wr']:.1f}% (₹{m5['pe_pnl']:+,.0f})", f"{m5['pe_pnl'] - m3['pe_pnl']:+,.0f}"),
-        ("Risk-Reward Ratio (Avg W/L)", f"{m3['rr_ratio']:.2f} (₹{m3['avg_win']:,.0f} / ₹{m3['avg_loss']:,.0f})", f"{m5['rr_ratio']:.2f} (₹{m5['avg_win']:,.0f} / ₹{m5['avg_loss']:,.0f})", f"{m5['rr_ratio'] - m3['rr_ratio']:+.2f}"),
-        ("Max Win / Max Loss", f"₹{m3['max_win']:+,.0f} / ₹{m3['max_loss']:+,.0f}", f"₹{m5['max_win']:+,.0f} / ₹{m5['max_loss']:+,.0f}", ""),
-        ("Max Drawdown (₹)", f"₹{m3['max_drawdown']:,.2f}", f"₹{m5['max_drawdown']:,.2f}", f"₹{m5['max_drawdown'] - m3['max_drawdown']:+,.2f}"),
+        ("CE Trades Win Rate / P&L", f"{m3['ce_wr']:.1f}% ({rs(m3['ce_pnl'], 0, sign=True)})", f"{m5['ce_wr']:.1f}% ({rs(m5['ce_pnl'], 0, sign=True)})", f"{inr(m5['ce_pnl'] - m3['ce_pnl'], 0, sign=True)}"),
+        ("PE Trades Win Rate / P&L", f"{m3['pe_wr']:.1f}% ({rs(m3['pe_pnl'], 0, sign=True)})", f"{m5['pe_wr']:.1f}% ({rs(m5['pe_pnl'], 0, sign=True)})", f"{inr(m5['pe_pnl'] - m3['pe_pnl'], 0, sign=True)}"),
+        ("Risk-Reward Ratio (Avg W/L)", f"{m3['rr_ratio']:.2f} ({rs(m3['avg_win'], 0)} / {rs(m3['avg_loss'], 0)})", f"{m5['rr_ratio']:.2f} ({rs(m5['avg_win'], 0)} / {rs(m5['avg_loss'], 0)})", f"{m5['rr_ratio'] - m3['rr_ratio']:+.2f}"),
+        ("Max Win / Max Loss", f"{rs(m3['max_win'], 0, sign=True)} / {rs(m3['max_loss'], 0, sign=True)}", f"{rs(m5['max_win'], 0, sign=True)} / {rs(m5['max_loss'], 0, sign=True)}", ""),
+        ("Max Drawdown (₹)", f"{rs(m3['max_drawdown'], 2)}", f"{rs(m5['max_drawdown'], 2)}", f"{rs(m5['max_drawdown'] - m3['max_drawdown'], 2, sign=True)}"),
         ("Daily Sharpe / Sortino", f"{m3['sharpe']:.2f} / {m3['sortino']:.2f}", f"{m5['sharpe']:.2f} / {m5['sortino']:.2f}", f"{m5['sharpe'] - m3['sharpe']:+.2f} / {m5['sortino'] - m3['sortino']:+.2f}"),
         ("Avg Holding Duration", f"{m3['avg_duration']:.0f} mins (~{m3['avg_duration']/60:.1f}h)", f"{m5['avg_duration']:.0f} mins (~{m5['avg_duration']/60:.1f}h)", f"{m5['avg_duration'] - m3['avg_duration']:+.0f} mins"),
-        ("15:00 EOD Exits", f"{m3['eod_trades']}T ({m3['eod_wr']:.1f}%W, ₹{m3['eod_pnl']:+,.0f})", f"{m5['eod_trades']}T ({m5['eod_wr']:.1f}%W, ₹{m5['eod_pnl']:+,.0f})", ""),
-        ("ST Flip Exits", f"{m3['st_trades']}T ({m3['st_wr']:.1f}%W, ₹{m3['st_pnl']:+,.0f})", f"{m5['st_trades']}T ({m5['st_wr']:.1f}%W, ₹{m5['st_pnl']:+,.0f})", ""),
+        ("15:00 EOD Exits", f"{m3['eod_trades']}T ({m3['eod_wr']:.1f}%W, {rs(m3['eod_pnl'], 0, sign=True)})", f"{m5['eod_trades']}T ({m5['eod_wr']:.1f}%W, {rs(m5['eod_pnl'], 0, sign=True)})", ""),
+        ("ST Flip Exits", f"{m3['st_trades']}T ({m3['st_wr']:.1f}%W, {rs(m3['st_pnl'], 0, sign=True)})", f"{m5['st_trades']}T ({m5['st_wr']:.1f}%W, {rs(m5['st_pnl'], 0, sign=True)})", ""),
     ]
 
     for label, v3, v5, diff in comparisons:

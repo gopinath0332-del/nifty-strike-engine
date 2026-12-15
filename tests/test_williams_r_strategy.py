@@ -311,3 +311,38 @@ def test_failed_stop_exit_keeps_strategy_and_stop_armed():
     sm._handle_option_sl_exit(slot, "Stop Loss (-13%)", 170.0, _make_candle(10, 0, 25900.0).timestamp)
 
     assert s.position == "CE" and s.trailing_stop.is_active
+
+
+def test_trailing_stop_step_survives_restart(tmp_path) -> None:
+    """Entry ₹200, high ₹280 puts the stop at ₹214. After a restart it must stay there, not fall back to ₹174."""
+    from unittest.mock import MagicMock
+
+    from src.session_manager import SessionManager, _StrategySlot
+    from src.state_manager import StateManager
+
+    sym = "NIFTY16DEC2625900CE"
+    state = StateManager(state_file=str(tmp_path / "active_position_strategy_2.json"))
+    state.record_entry(trade_id="T1", symbol=sym, option_type="CE", entry_price=200.0,
+                       entry_time=datetime.now(tz=zoneinfo.ZoneInfo("Asia/Kolkata")), qty=65, spot_price=25900.0)
+
+    def session(strategy):
+        om = MagicMock(open_symbol=sym, entry_price=200.0)
+        om._strike_selector.get_instrument.return_value = {"instrument_token": 12345}
+        sm = SessionManager.__new__(SessionManager)
+        sm._slots = [_StrategySlot(strategy=strategy, order_manager=om, state_manager=state, timeframe_minutes=3)]
+        sm._option_tokens, sm._ticker, sm._subscribed, sm._sub_lock = {}, None, set(), threading.Lock()
+        sm._ul_by_token, sm._last_tick_time, sm._consecutive_stale_reconnects = {}, None, 0
+        sm._sync_option_subscriptions()
+        return sm
+
+    first = _make_strategy()
+    first.on_entry_filled("CE")
+    sm = session(first)
+    sm._on_ticks(None, [{"instrument_token": 12345, "last_price": 280.0}])  # +40%: two 15% steps
+    assert round(first.trailing_stop.sl_price, 2) == 214.0
+    assert state.load_active_position()["highest_price"] == 280.0
+
+    restarted = _make_strategy()  # fresh process: in-memory stop is gone
+    restarted.on_entry_filled("CE")
+    session(restarted)
+    assert round(restarted.trailing_stop.sl_price, 2) == 214.0

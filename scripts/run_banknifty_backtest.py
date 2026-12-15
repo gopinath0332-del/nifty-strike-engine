@@ -41,6 +41,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from config.settings import get_settings
+from src.formatting import inr, rs
 from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.signal_engine import SignalEngine
@@ -234,12 +235,12 @@ def run_bn_backtest(interval_mins: int = 5, save_csv: bool = True):
     print(f"Winning Trades       : {winning_trades} ({win_rate:.1f}%)")
     print(f"Losing Trades        : {losing_trades} ({100 - win_rate:.1f}%)")
     print(f"Profit Factor        : {profit_factor}")
-    print(f"Net P&L              : ₹{total_pnl:+,.2f}")
-    print(f"Avg Trade P&L        : ₹{avg_trade_pnl:+,.2f}")
-    print(f"Max Win (Single)     : ₹{max_win:+,.2f}")
-    print(f"Max Loss (Single)    : ₹{max_loss:+,.2f}")
-    print(f"Max Drawdown         : ₹{max_drawdown:,.2f}")
-    print(f"Risk-Reward Ratio    : {rr_ratio:.2f} (Avg Win: ₹{avg_win:,.0f} / Avg Loss: ₹{avg_loss:,.0f})")
+    print(f"Net P&L              : {rs(total_pnl, 2, sign=True)}")
+    print(f"Avg Trade P&L        : {rs(avg_trade_pnl, 2, sign=True)}")
+    print(f"Max Win (Single)     : {rs(max_win, 2, sign=True)}")
+    print(f"Max Loss (Single)    : {rs(max_loss, 2, sign=True)}")
+    print(f"Max Drawdown         : {rs(max_drawdown, 2)}")
+    print(f"Risk-Reward Ratio    : {rr_ratio:.2f} (Avg Win: {rs(avg_win, 0)} / Avg Loss: {rs(avg_loss, 0)})")
     print(f"Daily Sharpe/Sortino : {sharpe:.2f} / {sortino:.2f}")
     print(f"Exit Reasons         : {exit_reasons}")
     print("=" * 70)
@@ -259,12 +260,12 @@ def run_bn_backtest(interval_mins: int = 5, save_csv: bool = True):
     print("\n" + "=" * 70)
     print("  DYNAMIC POSITION SIZING SIMULATION (Fixed 1-Lot vs. Dynamic Scaling)")
     print("=" * 70)
-    print(f"Starting Capital         : ₹{sz_metrics['initial_capital']:,.2f}")
-    print(f"Fixed 1-Lot Net P&L      : ₹{sz_metrics['fixed_net_pnl']:+,.2f} (Final Equity: ₹{sz_metrics['final_fixed_equity']:,.2f})")
-    print(f"Dynamic Scaled Net P&L   : ₹{sz_metrics['dynamic_net_pnl']:+,.2f} (Final Equity: ₹{sz_metrics['final_dynamic_equity']:,.2f})")
+    print(f"Starting Capital         : {rs(sz_metrics['initial_capital'], 2)}")
+    print(f"Fixed 1-Lot Net P&L      : {rs(sz_metrics['fixed_net_pnl'], 2, sign=True)} (Final Equity: {rs(sz_metrics['final_fixed_equity'], 2)})")
+    print(f"Dynamic Scaled Net P&L   : {rs(sz_metrics['dynamic_net_pnl'], 2, sign=True)} (Final Equity: {rs(sz_metrics['final_dynamic_equity'], 2)})")
     print(f"Net Profit Uplift        : {sz_metrics['pnl_uplift_pct']:+.1f}%")
-    print(f"Fixed Max Drawdown (₹)   : ₹{sz_metrics['fixed_max_dd_inr']:,.2f}")
-    print(f"Dynamic Max Drawdown (₹) : ₹{sz_metrics['dynamic_max_dd_inr']:,.2f} ({sz_metrics['dynamic_max_dd_pct']:.2f}% of peak equity)")
+    print(f"Fixed Max Drawdown (₹)   : {rs(sz_metrics['fixed_max_dd_inr'], 2)}")
+    print(f"Dynamic Max Drawdown (₹) : {rs(sz_metrics['dynamic_max_dd_inr'], 2)} ({sz_metrics['dynamic_max_dd_pct']:.2f}% of peak equity)")
     print(f"Max Lots Reached         : {sz_metrics['max_lots_reached']} lot(s) ({sz_metrics['max_lots_reached'] * BANKNIFTY_LOT_SIZE} units)")
 
     scale_events = sz_metrics.get("scale_events", [])

@@ -7,18 +7,18 @@ mirroring the NIFTY Options Buying Strategy v9 Pine Script logic exactly.
 State managed here
 ------------------
   position     : None | 'CE' | 'PE'   — currently held option type
-  trade_today  : int (0 or 1)         — single counter; resets daily
-                 Once a trade fires (CE or PE), no more entries that day.
+  trade_today  : int                  — filled entries today; resets daily
+                 No new entries once it reaches max_trades_per_day (1 = one trade a day).
 
 Entry conditions (CE — Call)
 -----------------------------
   bull_trend  AND rsi > RSI_OVERBOUGHT  AND close > R1  AND close > upper_bb
-  AND no open position  AND trade_today == 0  AND time < ENTRY_CUTOFF
+  AND no open position  AND trade_today < max_trades_per_day  AND time < ENTRY_CUTOFF
 
 Entry conditions (PE — Put)
 -----------------------------
   bear_trend  AND rsi < RSI_OVERSOLD  AND close < S1  AND close < lower_bb
-  AND no open position  AND trade_today == 0  AND time < ENTRY_CUTOFF
+  AND no open position  AND trade_today < max_trades_per_day  AND time < ENTRY_CUTOFF
 
 Exit conditions
 ---------------
@@ -106,6 +106,7 @@ class SignalEngine:
         skip_first_candle: bool = False,
         rsi_overbought: float = 70.0,
         rsi_oversold: float = 30.0,
+        max_trades_per_day: int = 1,
     ) -> None:
         if not (0.0 <= rsi_oversold < rsi_overbought <= 100.0):
             raise ValueError(
@@ -118,10 +119,11 @@ class SignalEngine:
         self.skip_first_candle = skip_first_candle
         self.rsi_overbought = float(rsi_overbought)
         self.rsi_oversold = float(rsi_oversold)
+        self.max_trades_per_day = max(1, int(max_trades_per_day))
 
         # Mutable state
         self._position: str | None = None   # None | 'CE' | 'PE'
-        self._trade_today: int     = 0      # 0 or 1
+        self._trade_today: int     = 0      # entries filled today (cap: max_trades_per_day)
         self._last_reset_date: date | None = None
 
     # ------------------------------------------------------------------
@@ -178,7 +180,7 @@ class SignalEngine:
     def on_entry_filled(self, option_type: str) -> None:
         """Call after a CE or PE buy order is confirmed filled."""
         self._position    = option_type.upper()
-        self._trade_today = 1
+        self._trade_today += 1
         logger.info("Position opened: %s  trade_today=%d", self._position, self._trade_today)
 
     def on_exit_filled(self) -> None:
@@ -263,7 +265,7 @@ class SignalEngine:
         entry_allowed = (
             candle_time < self.entry_cutoff
             and self._position is None
-            and self._trade_today == 0
+            and self._trade_today < self.max_trades_per_day
             and rsi_val is not None
             and r1 is not None
             and s1 is not None

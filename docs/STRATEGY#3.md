@@ -2,7 +2,7 @@
 
 This document describes the complete trading rules, indicator parameters, strike selection, risk/exit controls, and portfolio integration plan for **Strategy #3 — Advanced PE-Only Strategy** in **Nifty Strike Engine**.
 
-> **Status:** Approved (`timeframe_minutes: 5`, `eod_exit_time: "15:20"`, `warmup_candles: 300`, NIFTY 50 Spot 5m candles, `RSI(20) > 45` + Hard EOD exit, `enabled: false` initially).
+> **Status:** Approved (`timeframe_minutes: 5`, `eod_exit_time: "15:20"`, `warmup_candles: 500`, NIFTY 50 Spot 5m candles, `RSI(20) > 45` + Hard EOD exit, `enabled: false` initially).
 
 ---
 
@@ -13,7 +13,7 @@ This document describes the complete trading rules, indicator parameters, strike
 | **Strategy ID** | `strategy_3` | `config/settings.yml` (`portfolio.strategies`) |
 | **Strategy Name** | `ADVANCED_PE_V1` | `config/settings.yml` |
 | **Instrument** | NIFTY 50 Index Options (`NFO` — **PE Buying only**, no CE) | `src/strike_selector.py` |
-| **Timeframe** | **5-minute** closed NIFTY 50 Spot candles (`300`-candle warmup for EMA 200) | `config/settings.yml` |
+| **Timeframe** | **5-minute** closed NIFTY 50 Spot candles (`500`-candle warmup and buffer for EMA 200, so the live value matches the backtest's full-history EMA) | `config/settings.yml` |
 | **Trade Frequency** | **Max 1 trade per day** (PE only, no re-entry / no re-execute) | Strategy #3 engine |
 | **Strike Selection** | **Delta-based (`\|Delta\| ≈ 0.65`)** | `src/strike_selector.py` |
 | **Expiry** | Current weekly expiry; rolls to next week on expiry day | `src/strike_selector.py` |

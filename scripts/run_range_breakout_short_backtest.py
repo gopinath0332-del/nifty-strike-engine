@@ -30,6 +30,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from config.settings import get_settings
+from src.formatting import inr, rs
 from src.greeks import DEFAULT_RISK_FREE_RATE, bs_price
 from src.indicators import rsi as compute_rsi
 from src.strike_selector import get_expiry_date, nearest_strike
@@ -262,13 +263,13 @@ def run_short_backtest(
     print(f"Winning Trades       : {wins} ({win_rate:.1f}%)")
     print(f"Losing Trades        : {losses} ({100 - win_rate:.1f}%)")
     print(f"Profit Factor (Net)  : {pf}")
-    print(f"1-Lot Gross P&L      : ₹{gross_total:+,.2f}")
-    print(f"Charges & Slippage   : -₹{total_charges:,.2f} charges | -₹{total_slip:,.2f} slip")
-    print(f"1-Lot Net P&L        : ₹{net_total:+,.2f}")
-    print(f"Avg Net Trade P&L    : ₹{trades_df['pnl'].mean():+,.2f}")
-    print(f"Max Win (Single)     : ₹{trades_df['pnl'].max():+,.2f}")
-    print(f"Max Loss (Single)    : ₹{trades_df['pnl'].min():+,.2f}")
-    print(f"Max Drawdown (Net)   : ₹{max_dd:,.2f}")
+    print(f"1-Lot Gross P&L      : {rs(gross_total, 2, sign=True)}")
+    print(f"Charges & Slippage   : -₹{inr(total_charges, 2)} charges | -₹{inr(total_slip, 2)} slip")
+    print(f"1-Lot Net P&L        : {rs(net_total, 2, sign=True)}")
+    print(f"Avg Net Trade P&L    : {rs(trades_df['pnl'].mean(), 2, sign=True)}")
+    print(f"Max Win (Single)     : {rs(trades_df['pnl'].max(), 2, sign=True)}")
+    print(f"Max Loss (Single)    : {rs(trades_df['pnl'].min(), 2, sign=True)}")
+    print(f"Max Drawdown (Net)   : {rs(max_dd, 2)}")
     print(f"Exit Reasons         : {trades_df['exit_reason'].value_counts().to_dict()}")
     print("=" * 72)
 
