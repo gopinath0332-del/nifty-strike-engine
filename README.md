@@ -161,6 +161,57 @@ The engine supports running multiple index options strategies (up to 7) as a sin
       --start-date 2020-01-01 --tag shared_wallet_from2020
   ```
 
+### Portfolio Backtest Results & Capital Requirement
+
+Run on 15 Dec 2026 with the 7 enabled strategies (#1–#5, #7, #8), one shared wallet, **fixed 1 lot per trade** (no compounding), ₹1,00,000 start. Every figure is net of charges and 0.5%/side slippage. SENSEX strategies (#7, #8) use Black-Scholes modelled option prices, not real fills.
+
+```bash
+python scripts/run_portfolio_backtest.py --shared-wallet \
+    --data-file data/nifty_5minute_from2020.csv --tf-data 3:data/nifty_3minute_from2020.csv \
+    --start-date 2020-01-01 --tag post_audit_sw_from2020
+```
+
+| Period 1 Jan 2020 – 11 Dec 2026 | |
+|---|---|
+| Trades | 2,182 (win rate 42.2%) |
+| Gross P&L | +₹10,79,512 |
+| Charges / slippage | −₹1,53,912 / −₹2,15,143 (34% of gross) |
+| **Net P&L** | **+₹7,10,457** (₹1,00,000 → ₹8,10,457) |
+| Max drawdown | ₹49,143 (25.4% of the ₹1 lakh wallet), Jun 2020 → Feb 2021 |
+| Max concurrent positions | 6 (no trade skipped for lack of cash) |
+
+| Strategy | Trades | Win rate | Net P&L |
+|---|---|---|---|
+| #1 Base CE/PE Breakout | 1,088 | 44.5% | +₹2,72,853 |
+| #2 Williams %R CE | 54 | 48.1% | +₹41,819 |
+| #3 Advanced PE-Only | 170 | 48.2% | +₹73,643 |
+| #4 Momentum Breakout CE | 52 | 48.1% | +₹42,702 |
+| #5 Gap Up Call | 153 | 41.2% | +₹23,725 |
+| #7 Sensex CE | 447 | 34.7% | +₹1,56,640 |
+| #8 Sensex Narrow-CPR CE | 218 | 39.4% | +₹99,075 |
+
+**One strategy vs several strategies per day** (1,107 trading days, by entry date):
+
+| Days with… | Days | Trades | Net P&L | Avg / day | Winning days |
+|---|---|---|---|---|---|
+| Only 1 strategy | 477 | 477 | −₹55,387 | −₹116 | 39.4% |
+| 2 or more strategies | 630 | 1,705 | +₹7,65,844 | +₹1,216 | 47.9% |
+| – 2 / 3 / 4 strategies | 331 / 205 / 56 | | +₹2,59,524 / +₹1,39,431 / +₹55,882 | | |
+| – 5 / 6 strategies | 24 / 14 | | +₹1,14,546 / +₹1,96,461 | +₹4,773 / +₹14,033 | 58.3% / 85.7% |
+
+Lone days are almost all Strategy #1 (468 days, −₹49,620); #2–#5 never trade alone. Lone days lost money in 5 of 7 years, multi-strategy days made money every year. The profit comes from a minority of strong trending days, so expect long flat or slightly losing stretches in between. This is **not a usable filter**: a "lone" day is only known after the close, and #1 actually does better when it enters first (598 trades, ₹295/trade) than after another strategy (490 trades, ₹197/trade).
+
+**Capital needed (1 lot per trade, today's premiums).** Option buying needs only the premium, so size from two rupee figures, not from the 25%, which is just relative to a ₹1 lakh start:
+
+| Need | Amount |
+|---|---|
+| Premium locked on the busiest day (up to 6 open positions, 2025 peak) | ~₹80,000 |
+| Worst backtest drawdown, which can start on day one | ~₹50,000 |
+| **Minimum** | **~₹1.3 lakh** |
+| **Realistic**, allowing a drawdown ~1.5× the backtest worst, modelled SENSEX prices and live slippage/outages | **₹1.5–1.75 lakh** |
+
+Average premium per trade has roughly doubled since 2020 (₹5,588 → ~₹12,500 in 2025–26), so use recent years. The same trades with a larger start give a smaller percentage drawdown: ₹1.5 lakh → 20.2%, ₹2 lakh → 16.8%. Recalculate if you add strategies, move to DYNAMIC sizing, lot sizes change, or the broker blocks extra margin on overnight NRML positions. These are backtest figures, not financial advice.
+
 ---
 
 ## Raspberry Pi 5 Production Deployment
