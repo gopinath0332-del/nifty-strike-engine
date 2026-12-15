@@ -205,19 +205,19 @@ portfolio:
     - id: "strategy_7"
       name: "SENSEX_CE_V1"
       label: "Strategy #7 — Sensex CE"
-      description: "5m CE-only on SENSEX (BFO): Supertrend(10,1.5) + RSI(14) > 70 + daily Pivot R1 + BB(20,2.5); premium ~Rs500; exit on ST flip, -17% option SL (no trailing) or EOD 15:20"
+      description: "5m CE-only on SENSEX (BFO): Supertrend(10,1.5) + RSI(14) > 70 + daily Pivot R1 + BB(20,2.5); delta 0.50 strike; exit on ST flip, -17% option SL (no trailing) or EOD 15:20"
       # Trades SENSEX options on BFO (live Sensex support: src/underlyings.py). See docs/STRATEGY#7.md.
       enabled: true
       timeframe_minutes: 5
       max_trades_per_day: 1
-      strike_selection_mode: "PREMIUM"
-      target_delta: 0.65 # unused in PREMIUM mode
+      strike_selection_mode: "DELTA"
+      target_delta: 0.50 # backtest sweep 0.30-0.90: best net P&L per point of drawdown, see docs/STRATEGY#7.md
       entry_cutoff_time: "14:45"
       eod_exit_time: "15:20"
       skip_first_candle: false
       params:
-        underlying: "SENSEX" # BSE index token 265, options on BFO
-        target_premium: 500.0 # absolute rupees, nearest-LTP strike (current-week expiry)
+        underlying: "SENSEX" # BSE index token 265, options on BFO, current-week contract
+        # target_premium: 500.0 # the earlier strike rule (nearest Rs500 LTP): set strike_selection_mode: "PREMIUM" to use it
         lot_size: 20 # initial/fallback units per lot; each entry re-reads the live BFO lot size from Kite
         roll_if_expiry_day: false # trade the current-week contract even on expiry day (no roll to next week)
         entry_start_time: "09:15"

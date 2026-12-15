@@ -38,7 +38,7 @@ from scripts.run_portfolio_backtest import (
     _print_charges_summary,
 )
 from src.formatting import rs
-from src.greeks import DEFAULT_RISK_FREE_RATE, bs_price
+from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price
 from src.indicators import apply_all
 from src.position_sizer import PositionSizer
 from src.strategies import create_strategy
@@ -75,7 +75,21 @@ def _pick_strike(spot: float, t: float, iv: float, target: float) -> tuple[int, 
     return k, bs_price(spot, k, t, DEFAULT_RISK_FREE_RATE, iv, True)
 
 
-def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float) -> list[dict[str, Any]]:
+def _pick_strike_by_delta(spot: float, t: float, iv: float, target_delta: float) -> tuple[int, float]:
+    atm = round(spot / STRIKE_STEP) * STRIKE_STEP
+    cands = range(atm - 120 * STRIKE_STEP, atm + 121 * STRIKE_STEP, STRIKE_STEP)
+    k = min(cands, key=lambda k: abs(bs_delta(spot, k, t, DEFAULT_RISK_FREE_RATE, iv, True) - target_delta))
+    return k, bs_price(spot, k, t, DEFAULT_RISK_FREE_RATE, iv, True)
+
+
+def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float, target_delta: float | None = None,
+        use_premium: bool = False) -> list[dict[str, Any]]:
+    """
+    Strike rule: ``target_delta`` if given, else the strategy's own ``strike_selection_mode``
+    (DELTA with ``target_delta``, or PREMIUM with ``params.target_premium``). ``use_premium`` forces PREMIUM.
+    """
+    if target_delta is None and not use_premium and cfg_s.strike_selection_mode == "DELTA":
+        target_delta = float(cfg_s.target_delta)
     strat = create_strategy(cfg_s)
     p = cfg_s.params
     df = apply_all(
@@ -86,7 +100,7 @@ def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float) -> list[dict[str, An
         bb_length=int(p["bb_length"]),
         bb_mult=float(p["bb_mult"]),
     ).reset_index(drop=True)
-    target = float(p["target_premium"])
+    target = float(p.get("target_premium", 500.0))
     trades: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
 
@@ -141,7 +155,11 @@ def run(cfg_s: StrategyConfig, df: pd.DataFrame, iv: float) -> list[dict[str, An
             cur = None
         elif cur is None and sig.ce_entry:
             exp = _expiry(row["date"])
-            k, prem = _pick_strike(float(row["close"]), _years_left(ts, exp), iv, target)
+            t_left = _years_left(ts, exp)
+            if target_delta is not None:
+                k, prem = _pick_strike_by_delta(float(row["close"]), t_left, iv, target_delta)
+            else:
+                k, prem = _pick_strike(float(row["close"]), t_left, iv, target)
             cur = {
                 "strategy_id": strat.strategy_id, "strategy_name": strat.name, "strategy_label": strat.label,
                 "timeframe_minutes": strat.timeframe_minutes, "date": row["date"], "option_type": "CE",
@@ -160,6 +178,8 @@ def main() -> None:
     ap.add_argument("--start-date", default="2020-01-01")
     ap.add_argument("--end-date", default=None)
     ap.add_argument("--iv", type=float, default=0.14, help="Constant IV for option pricing (default 0.14)")
+    ap.add_argument("--delta", type=float, default=None, help="Override: pick the strike by |delta| (default: the strategy's strike_selection_mode)")
+    ap.add_argument("--premium", type=float, default=None, help="Override: pick the strike nearest this premium (e.g. 500)")
     ap.add_argument("--cpr-wide", type=float, default=None, help="Override params.cpr_wide_threshold")
     ap.add_argument("--sl-pct", type=float, default=None, help="Override option stop-loss fraction (0 = no stop)")
     ap.add_argument("--no-tsl", action="store_true", help="Fixed stop only: no trailing steps")
@@ -170,6 +190,8 @@ def main() -> None:
 
     cfg = get_settings()
     cfg_s = next(s for s in cfg.portfolio_strategies if s.id == "strategy_7")
+    if a.premium is not None:
+        cfg_s.params["target_premium"] = a.premium
     if a.cpr_wide is not None:
         cfg_s.params["cpr_wide_threshold"] = a.cpr_wide
     if a.sl_pct is not None:
@@ -187,7 +209,7 @@ def main() -> None:
     start = date.fromisoformat(a.start_date)
     end = date.fromisoformat(a.end_date) if a.end_date else df["date"].max()
     # Indicators warm up on the full history; trades only from ``start``.
-    trades = [t for t in run(cfg_s, df, a.iv) if start <= t["date"] <= end]
+    trades = [t for t in run(cfg_s, df, a.iv, a.delta, use_premium=a.premium is not None) if start <= t["date"] <= end]
     if not trades:
         print("No trades generated.")
         return
@@ -209,7 +231,7 @@ def main() -> None:
     dd = abs(float(((sim["fixed_equity"] - sim["fixed_equity"].cummax()) / sim["fixed_equity"].cummax()).min())) * 100
     wins = int((sim["pnl"] > 0).sum())
     print("=" * 74)
-    print(f"  STRATEGY #7 SENSEX CE BACKTEST | {start} to {end} | IV {a.iv:.0%} | CPR wide filter: {cfg_s.params.get('cpr_wide_threshold', 'off')}")
+    print(f"  STRATEGY #7 SENSEX CE BACKTEST | {start} to {end} | IV {a.iv:.0%} | strike: {f"premium ~{a.premium}" if a.premium is not None else f"delta {a.delta if a.delta is not None else cfg_s.target_delta}" if (a.delta is not None or cfg_s.strike_selection_mode == "DELTA") else "premium ~" + str(cfg_s.params["target_premium"])} | CPR wide filter: {cfg_s.params.get('cpr_wide_threshold', 'off')}")
     print("=" * 74)
     print(f"Trades: {len(sim)} (Wins: {wins}, Win Rate: {wins / len(sim) * 100:.1f}%) | 1 lot = {SENSEX_LOT} units")
     print(f"Avg entry premium : {rs(float(sim['entry_prem_used'].mean()), 2)}")

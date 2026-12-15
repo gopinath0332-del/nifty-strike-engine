@@ -320,8 +320,10 @@ class StrikeSelector:
         if option_type not in ("CE", "PE"):
             raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
 
+        # NIFTY keeps its fixed 1,500-point scan; a higher-priced index (SENSEX) scans 5% of spot each way.
         target_expiry, sym_map, ltp_data = self._fetch_candidate_ltps(
-            spot, option_type, strike_range=1500.0, current_date=current_date, roll_if_today=roll_if_today
+            spot, option_type, strike_range=1500.0 if self._ul.name == "NIFTY" else max(1500.0, spot * 0.05),
+            current_date=current_date, roll_if_today=roll_if_today,
         )
         if not ltp_data or not target_expiry:
             if self._ul.name != "NIFTY":
@@ -366,6 +368,10 @@ class StrikeSelector:
                 best_delta = greeks.delta
                 best_iv = greeks.iv
 
+        if best_symbol and self._ul.name != "NIFTY" and best_diff > 0.15:
+            raise StrikeSelectionError(
+                f"Nearest {self._ul.name} {option_type} to delta {target_delta:.2f} is {best_symbol} at delta {best_delta:+.2f} (more than 0.15 off)"
+            )
         if best_symbol:
             logger.info(
                 "Delta-based strike selected: spot=%.1f  target_delta=%.2f  "

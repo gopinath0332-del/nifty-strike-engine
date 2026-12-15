@@ -1,6 +1,6 @@
 # Strategy #7 — Sensex CE (`strategy_7` / `SENSEX_CE_V1`)
 
-**Status: ENABLED (`enabled: true`) with live Sensex support built. Order placement is still gated by `LIVE_ORDER_PLACEMENT` in `.env`, which I did not touch: with it false, Strategy #7 runs in simulation like the others.**
+**Status: ENABLED (`enabled: true`), strike selection DELTA 0.50, live Sensex support built. Order placement is still gated by `LIVE_ORDER_PLACEMENT` in `.env`, which I did not touch: with it false, Strategy #7 runs in simulation like the others.**
 It ships with `enabled: false` until you approve enabling it (AGENTS.md §1, step 3).
 
 A CE-only, 5-minute breakout strategy on the **BSE SENSEX** index options (BFO). The rules are the V9 breakout (as in Strategies #4 and #5) with three differences: the underlying is Sensex, the strike is picked by a fixed premium of about ₹500, and a CPR "not wide" filter is added.
@@ -15,7 +15,7 @@ A CE-only, 5-minute breakout strategy on the **BSE SENSEX** index options (BFO).
 | Entry window | candles opening from **09:15** (first signal at the 09:20 close) | you |
 | Entry cutoff | 14:45 | **assumed**, same as the other strategies (Q4) |
 | Hard EOD exit | **15:20** | you |
-| Strike selection | `PREMIUM`: the CE whose LTP is nearest **₹500** | you (screenshot: "Premium near 500", current week, 1 lot) |
+| Strike selection | **`DELTA` 0.50**, current-week contract (changed from the nearest-₹500 premium after the backtest sweep below; set `strike_selection_mode: "PREMIUM"` and `params.target_premium: 500` to go back) | you |
 | Supertrend | ATR 10, factor 1.5 | you |
 | RSI | length 14, entry when RSI > 70 | you |
 | CPR | daily; narrow 0.2, moderate 0.5, wide 0.35 (see Q1) | you |
@@ -135,6 +135,50 @@ venv/bin/python scripts/run_portfolio_backtest.py --data-file data/nifty_5minute
 
 Strategy #7 adds +₹1,97,248 (+43% on the base portfolio) for about 3.8 points more drawdown, with no trade skipped for cash. Per-year change: 2020 -₹6,219, 2021 +₹36,093, 2022 +₹70,527, 2023 +₹24,033, 2024 +₹25,080, 2025 +₹45,987, 2026 +₹1,748. The worst drawdown is in early 2021. Sensex option prices remain Black-Scholes estimates (14% IV).
 
+## Strike selection: delta vs ₹500 premium (backtest only)
+
+`scripts/run_sensex_backtest.py --delta X` picks the strike by Black-Scholes |delta| (as NIFTY does) instead of the nearest ₹500 premium. Same setup as above (final rules: -17% stop, no trailing, no CPR filter; 2020 to 2026-12-15, 1 lot of 20 units, net of BSE charges and 0.5% slippage, IV 14%, 447 trades in every row). The premium paid now varies day to day, so rows differ in capital at risk, not only in P&L.
+
+| Strike | Avg premium | Win rate | Net P&L | Max DD | Profit factor | Worst trade | Net P&L / max DD | Profit years |
+|---|---|---|---|---|---|---|---|---|
+| Delta 0.30 | ₹119 | 29.8% | +₹92,954 | 6.92% | 1.81 | -₹1,036 | 13,424 | 6 of 7 |
+| Delta 0.35 | ₹148 | 31.3% | +₹1,08,821 | 6.87% | 1.82 | -₹1,151 | 15,838 | 7 of 7 |
+| Delta 0.40 | ₹180 | 32.4% | +₹1,22,882 | 7.83% | 1.80 | -₹1,411 | 15,692 | 7 of 7 |
+| Delta 0.45 | ₹212 | 33.1% | +₹1,31,680 | 8.84% | 1.76 | -₹1,710 | 14,902 | 7 of 7 |
+| **Delta 0.50** | ₹252 | 34.7% | +₹1,56,640 | 9.40% | 1.80 | -₹2,051 | **16,668** | 7 of 7 |
+| Delta 0.55 | ₹292 | 35.8% | +₹1,66,262 | 10.60% | 1.76 | -₹2,237 | 15,683 | 7 of 7 |
+| Delta 0.60 | ₹337 | 36.5% | +₹1,71,281 | 11.45% | 1.70 | -₹2,640 | 14,961 | 7 of 7 |
+| Delta 0.65 (NIFTY's value) | ₹390 | 36.9% | +₹1,74,179 | 12.84% | 1.64 | -₹3,086 | 13,561 | 7 of 7 |
+| Delta 0.70 | ₹448 | 37.8% | +₹1,88,289 | 13.25% | 1.63 | -₹3,570 | 14,213 | 6 of 7 |
+| Delta 0.75 | ₹520 | 38.3% | +₹1,80,091 | 15.80% | 1.54 | -₹4,092 | 11,399 | 6 of 7 |
+| Delta 0.80 | ₹599 | 39.4% | +₹1,90,969 | 18.09% | 1.53 | -₹4,648 | 10,557 | 7 of 7 |
+| Delta 0.85 | ₹701 | 39.6% | +₹1,99,292 | 19.85% | 1.50 | -₹5,538 | 10,042 | 6 of 7 |
+| Delta 0.90 | ₹835 | 40.3% | +₹1,82,702 | 24.10% | 1.42 | -₹5,918 | 7,581 | 5 of 7 |
+| **Premium ₹500 (current config)** | ₹499 | 41.2% | +₹1,97,248 | 23.64% | 1.57 | -₹2,038 | 8,343 | 6 of 7 |
+
+- **Raw net P&L rises with delta only because more premium is deployed per lot.** The highest raw figure (delta 0.85, +₹1,99,292) comes with 20% drawdown and a worst trade of -₹5,538.
+- **Delta 0.50 has the best net P&L per point of drawdown** (16,668), a 9.40% drawdown, profit factor 1.80, and every year positive (smallest year +₹2,432). Deltas 0.35 to 0.60 sit on a plateau (13,000 to 16,700), so the choice is not knife-edge.
+- **Against ₹500 premium:** delta 0.50 gives up ₹40,608 of net P&L (-21%) but cuts the drawdown from 23.64% to 9.40%, and earns 6.96% on premium deployed against 4.42%.
+- **Robustness to the volatility assumption** (net P&L / max drawdown): at IV 11%, delta 0.50 +₹1,66,028 / 8.31% (19,977), delta 0.65 +₹1,94,834 / 10.35% (18,823), premium ₹500 +₹2,22,079 / 24.11% (9,211). At IV 18%, delta 0.50 +₹1,25,626 / 11.62% (10,811), delta 0.65 +₹1,54,566 / 16.22% (9,529), premium ₹500 +₹1,45,839 / 23.58% (6,184). Delta 0.50 leads on net P&L per point of drawdown at all three.
+- **Caveat:** option prices and deltas are Black-Scholes at one constant IV. Real Sensex skew, theta and fills differ, so use the ranking, not the rupee figures.
+
+Reports: `data/portfolio_backtest_report_s7_d030.html` through `s7_d090.html` (one per delta), `s7_prem500.html` for the ₹500 premium, and the sweep summary in `data/s7_delta_sweep_summary.csv`. Switching live to delta mode is a config change (`strike_selection_mode: "DELTA"`, `target_delta`) plus a check that the live Sensex delta selector scans a wide enough strike range (its NIFTY range is a fixed ±1,500 points).
+
+**Decision (yours): switch to delta 0.50.** The config now uses `strike_selection_mode: "DELTA"`, `target_delta: 0.50`, and both backtests follow the config by default (`--premium 500` reproduces the old rule).
+
+Portfolio effect (single shared wallet, 2020-01-01 to 2026-12-11, ₹1,00,000 start, 1 lot each, strategies 1 to 5 plus #7):
+
+| | Strategies 1 to 5 | + #7 at ₹500 premium | + #7 at delta 0.50 (current) |
+|---|---|---|---|
+| Trades | 1,517 | 1,964 | 1,964 |
+| Net P&L | +₹4,54,742 | +₹6,51,990 | +₹6,11,382 |
+| Max drawdown | 29.59% | 33.42% | **22.76%** |
+| Strategy #7 alone | n/a | +₹1,97,248 | +₹1,56,640 |
+
+Delta 0.50 gives up ₹40,608 against the ₹500 premium, but the portfolio drawdown falls from 33.42% to 22.76%, which is below the 29.59% of strategies 1 to 5 alone. By year (strategies 1 to 5 / ₹500 / delta 0.50): 2020 +₹63,205 / +₹56,986 / +₹74,505; 2021 -₹7,594 / +₹28,499 / +₹24,652; 2022 +₹38,531 / +₹1,09,058 / +₹91,360; 2023 +₹62,120 / +₹86,153 / +₹84,891; 2024 +₹1,26,494 / +₹1,51,574 / +₹1,33,177; 2025 +₹50,781 / +₹96,768 / +₹79,160; 2026 +₹1,21,204 / +₹1,22,952 / +₹1,23,636.
+
+Live delta selection: the live Sensex selector implies each strike's volatility from its live price, takes the call whose |delta| is nearest 0.50, and scans ±5% of spot (NIFTY keeps its fixed ±1,500 points). It refuses the entry (Discord error, no order) if the nearest strike is more than 0.15 delta away, and never falls back to a NIFTY symbol.
+
 ## Phase 2: live Sensex support (built)
 
 `strategy_7` is `enabled: true`. `src/underlyings.py` defines NIFTY and SENSEX (token, quote key, option exchange, strike step, exchange charge rate); a strategy picks its index with `params.underlying`.
@@ -142,7 +186,7 @@ Strategy #7 adds +₹1,97,248 (+43% on the base portfolio) for about 3.8 points 
 | Area | What changed |
 |---|---|
 | Feed | `SessionManager` subscribes the Sensex index (token 265) next to NIFTY and keeps a separate spot, 5m candle builder and buffer, and daily pivots per extra underlying. Warm-up (daily bar + 250 five-minute candles) and the EOD watchdog's spot fallback also run per underlying. With no non-NIFTY strategy enabled, none of this exists and NIFTY runs exactly as before. |
-| Strike selection | A second `StrikeSelector` for BFO (`name == SENSEX`). `PREMIUM` mode with `params.target_premium: 500` picks the CE whose live LTP is nearest ₹500, scanning ±5% of spot. `roll_if_expiry_day: false` trades the same-day contract on expiry day. A Sensex selector **never falls back to a NIFTY symbol**: no live quotes, or a best match more than 25% off ₹500, skips the entry and sends a Discord error. |
+| Strike selection | A second `StrikeSelector` for BFO (`name == SENSEX`). Current rule: `DELTA` 0.50 (above). `PREMIUM` mode with `params.target_premium` (the old ₹500 rule) is still supported. `roll_if_expiry_day: false` trades the same-day contract on expiry day. A Sensex selector **never falls back to a NIFTY symbol**: no live quotes, a premium match more than 25% off, or a delta more than 0.15 off skips the entry and sends a Discord error. |
 | Orders | `OrderManager` uses the underlying's exchange (BFO) for buy, sell and LTP lookups, and reads the lot size from the live BFO instrument master at every entry (`params.lot_size: 20` is only the initial value). Exit charges are requested for BFO; the offline estimate uses the BSE rate. Position-adoption checks match the underlying's own symbols. |
 | Crash recovery | `StateManager` finds a recorded Sensex position by its exact symbol. Without this, a restarted engine would see "no NIFTY position", delete the state file and leave a live Sensex position unmanaged. Orphan scans stay NIFTY-only, so Sensex positions are never adopted by another strategy. |
 | Tick stop-loss | The -17% stop is checked on every live option tick, as in Strategy #5. Sensex option tokens are resolved from the BFO list. |

@@ -32,7 +32,7 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | [`momentum_breakout_ce.py`](src/strategies/momentum_breakout_ce.py) | `strategy_4` / `MOMENTUM_BREAKOUT_CE_V1`: 3m CE-only V9 rules, Supertrend(10,2.3), BB(15,3), entries from 09:30, EOD 15:10 |
 | (same file, `require_green_candle`) | `strategy_5` / `GAP_UP_CALL_V1`: 5m CE-only V9 rules + green candle (close > open), Supertrend(10,1.8), RSI(20) > 68, BB(20,3.3), option SL -13% (no trailing), EOD 15:20 |
 | [`overbought_zone_ce.py`](src/strategies/overbought_zone_ce.py) | `strategy_6` / `OVERBOUGHT_ZONE_CE_V1`: 3m CE-only V9 rules + CCI(20) > 280 + Williams %R(14) > -15, Supertrend(10,2), RSI(14) > 78, BB(20,3), option SL -15% (no trailing), EOD 15:20 (currently `enabled: false`, see doc) |
-| (same file) | `strategy_7` / `SENSEX_CE_V1`: 5m CE-only on **SENSEX** (BFO), Supertrend(10,1.5), RSI(14) > 70, R1, BB(20,2.5), premium ~₹500, option SL -17% (no trailing), `enabled: true`. Trades via `params.underlying: SENSEX` (`src/underlyings.py`: BSE token 265, BFO orders, lot size read from the instrument master); backtest with `scripts/run_sensex_backtest.py`; see `docs/STRATEGY#7.md` |
+| (same file) | `strategy_7` / `SENSEX_CE_V1`: 5m CE-only on **SENSEX** (BFO), Supertrend(10,1.5), RSI(14) > 70, R1, BB(20,2.5), delta 0.50 strike (the ₹500-premium rule is still supported), option SL -17% (no trailing), `enabled: true`. Trades via `params.underlying: SENSEX` (`src/underlyings.py`: BSE token 265, BFO orders, lot size read from the instrument master); backtest with `scripts/run_sensex_backtest.py`; see `docs/STRATEGY#7.md` |
 
 **To add a strategy:**
 1. Subclass `BaseStrategy` in `src/strategies/<name>.py` and read tunables from `self.config.params`.

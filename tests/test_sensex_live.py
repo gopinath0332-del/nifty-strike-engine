@@ -205,3 +205,56 @@ def test_closed_sensex_candle_evaluates_only_sensex_slots_with_sensex_pivots_and
     assert slot.strategy.compute_indicators.call_args.kwargs["daily_pivots"] is pivots
     assert slot.order_manager.handle_ce_entry.call_args.kwargs["spot"] == 80123.0  # Sensex spot, not NIFTY's 24000
     assert all(o.strategy.evaluate.call_count == 0 for o in others)
+
+
+def _bs_chain(spot: float, iv: float = 0.14, only_from: float = 0.0) -> MagicMock:
+    """BFO chain priced by Black-Scholes at ``iv`` for the 17 Dec 2026 expiry, as seen at 10:00 IST on 15 Dec."""
+    from src.greeks import DEFAULT_RISK_FREE_RATE, bs_price
+    t = (dt.datetime(2026, 12, 17, 15, 30) - dt.datetime(2026, 12, 15, 10, 0)).total_seconds() / (365.25 * 86400)
+    kite = MagicMock()
+    kite.instruments.return_value = _bfo_instruments()
+    kite.ltp.side_effect = lambda keys: {
+        k: {"last_price": round(bs_price(spot, float(k.split("SENSEX26D1")[1][:-2]), t, DEFAULT_RISK_FREE_RATE, iv, True), 2)}
+        for k in keys if float(k.split("SENSEX26D1")[1][:-2]) >= only_from}
+    return kite
+
+
+def test_sensex_delta_selection_picks_the_half_delta_strike_on_bfo() -> None:
+    kite = _bs_chain(80000.0)
+    sel = StrikeSelector(kite=kite, underlying="SENSEX")
+    sym, ltp = sel.select(80000.0, "CE", mode="DELTA", target_delta=0.50, current_date=TODAY, roll_if_today=False,
+                          now_dt=datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+    strike = int(sym.removeprefix("SENSEX26D1").removesuffix("CE"))
+    assert abs(strike - 80000) <= 300 and ltp > 0  # delta 0.50 is at the money
+    assert all(k.startswith("BFO:") for k in kite.ltp.call_args[0][0])
+
+
+def test_sensex_delta_selection_scans_wider_than_nifty_and_refuses_an_off_target_strike() -> None:
+    # Only strikes 3,000+ points out of the money are quoted: nothing near delta 0.50 exists, so no entry.
+    far = _bs_chain(80000.0, only_from=83000.0)
+    with pytest.raises(StrikeSelectionError, match="0.15 off"):
+        StrikeSelector(kite=far, underlying="SENSEX").select(
+            80000.0, "CE", mode="DELTA", target_delta=0.50, current_date=TODAY, roll_if_today=False,
+            now_dt=datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+    # The scan reaches 5% of spot (4,000 points), beyond NIFTY's fixed 1,500.
+    kite = _bs_chain(80000.0)
+    StrikeSelector(kite=kite, underlying="SENSEX").select(
+        80000.0, "CE", mode="DELTA", target_delta=0.50, current_date=TODAY, now_dt=datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+    strikes = [float(k.split("SENSEX26D1")[1][:-2]) for k in kite.ltp.call_args[0][0]]
+    assert max(strikes) - 80000 > 1500
+
+
+def test_order_manager_buys_the_delta_strike_for_a_delta_mode_strategy() -> None:
+    kite = _bs_chain(80000.0)
+    kite.margins.return_value = {"available": {"live_balance": 1e6, "cash": 1e6}}
+    kite.place_order.return_value = "O1"
+    kite.orders.return_value = [{"order_id": "O1", "average_price": 480.0}]
+    kite.positions.return_value = {"net": []}
+    om = OrderManager(kite=kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=20, live_order_placement=True,
+                      state_manager=MagicMock(), strike_selector=StrikeSelector(kite=kite, underlying="SENSEX"),
+                      underlying="SENSEX", strike_selection_mode="DELTA", target_delta=0.50, roll_if_expiry_day=False,
+                      product="NRML", strategy_id="strategy_7")
+    om.handle_ce_entry(spot=80000.0, candle_time=datetime(2026, 12, 15, 10, 0, tzinfo=IST), indicators={"rsi": 71.0})
+    buy = kite.place_order.call_args.kwargs
+    assert buy["exchange"] == "BFO" and buy["quantity"] == 20
+    assert abs(int(buy["tradingsymbol"].removeprefix("SENSEX26D1").removesuffix("CE")) - 80000) <= 300

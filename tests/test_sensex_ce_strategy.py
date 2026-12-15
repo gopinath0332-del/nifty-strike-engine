@@ -34,9 +34,10 @@ def _strategy() -> MomentumBreakoutCEStrategy:
 def test_config() -> None:
     s = _strategy()
     p = s.config.params
-    assert (s.timeframe_minutes, s.config.eod_exit_time, s.config.strike_selection_mode) == (5, "15:20", "PREMIUM")
+    assert (s.timeframe_minutes, s.config.eod_exit_time) == (5, "15:20")
+    assert (s.config.strike_selection_mode, s.config.target_delta) == ("DELTA", 0.50)
     assert (p["st_factor"], p["rsi_length"], p["bb_length"], p["bb_mult"]) == (1.5, 14, 20, 2.5)
-    assert (p["target_premium"], p["underlying"]) == (500.0, "SENSEX")
+    assert p["underlying"] == "SENSEX" and "target_premium" not in p  # delta mode; premium rule is documented, not active
     assert p["initial_sl_pct"] == 0.17 and not p.get("tsl_trigger_pct")  # fixed stop, no trailing
     assert "cpr_wide_threshold" not in p  # filter dropped: it reduced backtest P&L
     assert s.config.enabled and s.config.params["lot_size"] == 20 and s.config.params["roll_if_expiry_day"] is False
@@ -137,3 +138,12 @@ def test_portfolio_backtest_runs_sensex_strategy_only_from_the_sensex_path(tmp_p
             p = os.path.join(os.path.dirname(rpb.__file__), "..", "data", f)
             if os.path.exists(p):
                 os.remove(p)
+
+
+def test_backtest_follows_the_configured_strike_rule() -> None:
+    """Default = the config's DELTA 0.50; --premium style override gives the nearer-Rs500 strike."""
+    import pandas as pd
+    from scripts.run_sensex_backtest import _pick_strike, _pick_strike_by_delta
+    k_delta, p_delta = _pick_strike_by_delta(80000.0, 4 / 365.25, 0.14, 0.50)
+    k_prem, p_prem = _pick_strike(80000.0, 4 / 365.25, 0.14, 500.0)
+    assert abs(k_delta - 80000) <= 300 and abs(p_prem - 500) < 30 and p_delta > 0 and k_prem % 100 == 0
