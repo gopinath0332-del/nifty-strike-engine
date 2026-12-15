@@ -44,6 +44,7 @@ def fetch_all_candles(
     interval: str = "3minute",
     out_file: str | None = None,
     chunk_days: int = 60,
+    token: int = NIFTY_TOKEN,
 ) -> pd.DataFrame:
     if end_date is None:
         end_date = datetime.now(tz=IST).date()
@@ -69,7 +70,7 @@ def fetch_all_candles(
         logger.info("  Downloading chunk: %s to %s...", current_start, current_end)
         try:
             records = kite.historical_data(
-                instrument_token=NIFTY_TOKEN,
+                instrument_token=token,
                 from_date=dt_from,
                 to_date=dt_to,
                 interval=interval,
@@ -110,6 +111,7 @@ if __name__ == "__main__":
     parser.add_argument("--end-date", default=None, help="End date YYYY-MM-DD (default: today)")
     parser.add_argument("--out-file", default=None, help="Output CSV path")
     parser.add_argument("--chunk-days", type=int, default=60, help="Days per API request chunk (default: 60)")
+    parser.add_argument("--token", type=int, default=NIFTY_TOKEN, help="Instrument token (default NIFTY 50 = 256265; SENSEX = 265)")
     args = parser.parse_args()
     s_date = datetime.strptime(args.start_date, "%Y-%m-%d").date()
     e_date = datetime.strptime(args.end_date, "%Y-%m-%d").date() if args.end_date else None
@@ -119,5 +121,6 @@ if __name__ == "__main__":
         interval=args.interval,
         out_file=args.out_file,
         chunk_days=args.chunk_days,
+        token=args.token,
     )
 

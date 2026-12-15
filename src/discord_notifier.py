@@ -126,6 +126,7 @@ class DiscordNotifier:
         strategy_name: str | None = None,
         strategy_label: str | None = None,
         timeframe_minutes: int | None = None,
+        underlying: str = "NIFTY",
     ) -> None:
         fields: list[tuple[str, str, bool]] = []
         strat_badge = _format_strategy_badge(
@@ -140,7 +141,7 @@ class DiscordNotifier:
         if expiry:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
-            ("NIFTY Spot", f"{rs(spot, 2)}", True),
+            (f"{underlying} Spot", f"{rs(spot, 2)}", True),
             ("Lot Size", f"{qty} units ({qty // self._lot_size} lot)" if qty >= self._lot_size else f"{qty} units", True),
         ])
         if entry_price is not None:
@@ -188,6 +189,7 @@ class DiscordNotifier:
         strategy_name: str | None = None,
         strategy_label: str | None = None,
         timeframe_minutes: int | None = None,
+        underlying: str = "NIFTY",
     ) -> None:
         fields: list[tuple[str, str, bool]] = []
         strat_badge = _format_strategy_badge(
@@ -202,7 +204,7 @@ class DiscordNotifier:
         if expiry:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
-            ("NIFTY Spot", f"{rs(spot, 2)}", True),
+            (f"{underlying} Spot", f"{rs(spot, 2)}", True),
             ("Lot Size", f"{qty} units ({qty // self._lot_size} lot)" if qty >= self._lot_size else f"{qty} units", True),
         ])
         if entry_price is not None:

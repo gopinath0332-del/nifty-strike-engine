@@ -32,6 +32,8 @@ _STRATEGY_REGISTRY: dict[str, type[BaseStrategy]] = {
     "MOMENTUM_BREAKOUT_CE_V1": MomentumBreakoutCEStrategy,
     "strategy_5": MomentumBreakoutCEStrategy,
     "GAP_UP_CALL_V1": MomentumBreakoutCEStrategy,
+    "strategy_7": MomentumBreakoutCEStrategy,
+    "SENSEX_CE_V1": MomentumBreakoutCEStrategy,
     "strategy_6": OverboughtZoneCEStrategy,
     "OVERBOUGHT_ZONE_CE_V1": OverboughtZoneCEStrategy,
 }

@@ -24,13 +24,15 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | File | Role |
 |---|---|
 | [`base.py`](src/strategies/base.py) | `BaseStrategy` ABC: `compute_indicators`, `evaluate`, `on_entry_filled`, `on_exit_filled`, `restore_state`, optional `on_option_tick` (tick-level SL/TSL) |
+| [`underlyings.py`](src/underlyings.py) | NIFTY (NFO) and SENSEX (BFO) definitions; a strategy's `params.underlying` picks its index, feed, option exchange and charge rate |
 | [`registry.py`](src/strategies/registry.py) | `_STRATEGY_REGISTRY` maps both `id` and `name` to the class. `create_strategy`, `build_portfolio` |
 | [`base_v9.py`](src/strategies/base_v9.py) | `strategy_1` / `NIFTY_OPTIONS_BUY_V9`: 5m Supertrend + RSI + BB + Pivot R1/S1 breakout, CE or PE |
 | [`williams_r_ce.py`](src/strategies/williams_r_ce.py) | `strategy_2` / `WILLIAMS_R_CE_V1`: 3m CE-only, Williams %R, tick-level stepped trailing stop |
-| [`advanced_pe.py`](src/strategies/advanced_pe.py) | `strategy_3` / `ADVANCED_PE_V1`: 5m PE-only, EMA200/CCI/CPR filters (currently `enabled: false`) |
+| [`advanced_pe.py`](src/strategies/advanced_pe.py) | `strategy_3` / `ADVANCED_PE_V1`: 5m PE-only, EMA200/CCI/CPR filters (currently `enabled: true` in `config/settings.yml`) |
 | [`momentum_breakout_ce.py`](src/strategies/momentum_breakout_ce.py) | `strategy_4` / `MOMENTUM_BREAKOUT_CE_V1`: 3m CE-only V9 rules, Supertrend(10,2.3), BB(15,3), entries from 09:30, EOD 15:10 |
 | (same file, `require_green_candle`) | `strategy_5` / `GAP_UP_CALL_V1`: 5m CE-only V9 rules + green candle (close > open), Supertrend(10,1.8), RSI(20) > 68, BB(20,3.3), option SL -13% (no trailing), EOD 15:20 |
 | [`overbought_zone_ce.py`](src/strategies/overbought_zone_ce.py) | `strategy_6` / `OVERBOUGHT_ZONE_CE_V1`: 3m CE-only V9 rules + CCI(20) > 280 + Williams %R(14) > -15, Supertrend(10,2), RSI(14) > 78, BB(20,3), option SL -15% (no trailing), EOD 15:20 (currently `enabled: false`, see doc) |
+| (same file) | `strategy_7` / `SENSEX_CE_V1`: 5m CE-only on **SENSEX** (BFO), Supertrend(10,1.5), RSI(14) > 70, R1, BB(20,2.5), premium ~₹500, option SL -17% (no trailing), `enabled: true`. Trades via `params.underlying: SENSEX` (`src/underlyings.py`: BSE token 265, BFO orders, lot size read from the instrument master); backtest with `scripts/run_sensex_backtest.py`; see `docs/STRATEGY#7.md` |
 
 **To add a strategy:**
 1. Subclass `BaseStrategy` in `src/strategies/<name>.py` and read tunables from `self.config.params`.
@@ -61,7 +63,7 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot, etc.) wo
 | **Timing Guards** | `enforce_market_hours` / `skip_first_candle` / `warmup_candles` | `true` / `false` / `250` |
 | **Sizing** | `sizing.mode` | `FIXED` |
 | **Backtest** | `backtest.slippage_pct` | `0.5` (% of premium per side) |
-| **Portfolio** | enabled strategies | `strategy_1` (5m, EOD 15:20), `strategy_2` (3m, EOD 15:10), `strategy_4` (3m, entries from 09:30, EOD 15:10), `strategy_5` (5m, green candle, EOD 15:20); `strategy_3` disabled |
+| **Portfolio** | enabled strategies | `strategy_1` (5m, EOD 15:20), `strategy_2` (3m, EOD 15:10), `strategy_3` (5m PE-only), `strategy_4` (3m, entries from 09:30, EOD 15:10), `strategy_5` (5m, green candle, EOD 15:20), `strategy_7` (5m, **SENSEX** CE, EOD 15:20); `strategy_6` disabled |
 
 ---
 
@@ -99,7 +101,7 @@ Gotchas:
 
 ### Keep Docs in Sync
 When CLI flags, `config/settings.yml` keys, or core strategy/runtime behaviour change, update [`README.md`](README.md) and the relevant `docs/` file:
-- [`docs/STRATEGY#1.md`](docs/STRATEGY%231.md), [`docs/STRATEGY#2.md`](docs/STRATEGY%232.md), [`docs/STRATEGY#3.md`](docs/STRATEGY%233.md), [`docs/STRATEGY#4.md`](docs/STRATEGY%234.md), [`docs/STRATEGY#5.md`](docs/STRATEGY%235.md), and [`docs/STRATEGY#6.md`](docs/STRATEGY%236.md): per-strategy rules
+- [`docs/STRATEGY#1.md`](docs/STRATEGY%231.md), [`docs/STRATEGY#2.md`](docs/STRATEGY%232.md), [`docs/STRATEGY#3.md`](docs/STRATEGY%233.md), [`docs/STRATEGY#4.md`](docs/STRATEGY%234.md), [`docs/STRATEGY#5.md`](docs/STRATEGY%235.md), and [`docs/STRATEGY#6.md`](docs/STRATEGY%236.md), and [`docs/STRATEGY#7.md`](docs/STRATEGY%237.md): per-strategy rules
 - [`docs/REQUIREMENT.MD`](docs/REQUIREMENT.MD): original requirements
 - [`docs/improvements.md`](docs/improvements.md): roadmap and status
 
@@ -124,6 +126,7 @@ All of these need a valid Kite token only for **fetching** data. Backtests run o
   Outputs: `data/portfolio_backtest_trades_<tag>.csv` and `data/portfolio_backtest_report_<tag>.html`.
   `--shared-wallet` replays all strategies' trades in time order against **one cash pool**. Each open position locks `premium × qty` until it exits, entries are sized from free cash (dynamic lots with `--compounding`, else `sizing.base_lots`), and unaffordable trades are skipped and logged to `data/portfolio_backtest_skipped_<tag>.csv`. Prefer it over plain `--compounding`, which sizes overlapping trades as if each had the full equity and processes them in exit order (look-ahead).
   **Shared wallet ≠ compounding:** `--shared-wallet` alone trades `sizing.base_lots` (1 lot) from one cash pool. Add `--compounding` only when dynamic lot sizing is explicitly requested.
+  SENSEX strategies (`params.underlying: SENSEX`, i.e. `strategy_7`) are replayed on `data/sensex_5minute_from2020.csv` (BS-priced, per-trade lot size, BSE charges) only with `--shared-wallet`; otherwise they are skipped with a note. They never run on NIFTY candles. Standalone: `scripts/run_sensex_backtest.py`; fetch data with `scripts/fetch_historical.py --token 265`.
   **Charges are always included and shown:** every P&L figure is net of brokerage, STT, exchange, SEBI, stamp duty, GST (`PositionSizer.calculate_options_charges`) and slippage (`backtest.slippage_pct` in `settings.yml`, default **0.5% of premium per side**; `--slippage-pct` overrides, and `--slippage-pct 0` falls back to 1 pt round trip). The trade CSV carries `gross_pnl`, `fixed_charges`, `fixed_slippage` and per-component `chg_*` columns (`dyn_chg_*` for dynamic quantities). Each HTML report has a "Charges & Costs" section, and the console summary prints the breakdown. Keep both when changing the report or backtest.
 - **Other research scripts:** `backtest_delta_selection.py` (delta strike comparison), `run_range_breakout_backtest.py` / `run_range_breakout_short_backtest.py` (10-min range breakout), `run_positional_backtest.py`, `run_banknifty_backtest.py`, `compare_timeframes.py`, `compare_nifty_banknifty.py`, `generate_html_report.py --csv … --output …`.
 - **Ops helpers:** `check_market_holiday.py` (NSE calendar), `auto_login.py` / `refresh_token.py` (daily token, which touches `.env`, so ask first), `backfill_candles.py`.

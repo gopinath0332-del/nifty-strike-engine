@@ -120,6 +120,16 @@ CHARGE_COMPONENTS: list[tuple[str, str]] = [
 ]
 
 
+BSE_EXCHANGE_RATE = 0.000325  # BSE (SENSEX) options: 0.0325% of premium turnover, per Kite's contract note
+
+
+def _charges(sizer: PositionSizer, exchange: Any, buy: float, sell: float) -> dict[str, float]:
+    """Round-trip option charges; BSE trades use the BSE exchange rate, everything else the NSE default."""
+    if exchange == "BSE":
+        return sizer.calculate_options_charges(buy, sell, exchange_rate=BSE_EXCHANGE_RATE)
+    return sizer.calculate_options_charges(buy, sell)
+
+
 def _attach_charge_breakdown(
     sim_df: pd.DataFrame,
     sizer: PositionSizer,
@@ -139,9 +149,9 @@ def _attach_charge_breakdown(
     for prefix, qty_col in bases:
         rows = []
         for _, r in df.iterrows():
-            qty = int(r[qty_col]) if qty_col else lot_size
+            qty = int(r[qty_col]) if qty_col else int(r.get("lot_units", lot_size))
             if include_charges:
-                rows.append(sizer.calculate_options_charges(float(r["entry_prem_used"]) * qty, float(r["exit_prem_used"]) * qty))
+                rows.append(_charges(sizer, r.get("exchange"), float(r["entry_prem_used"]) * qty, float(r["exit_prem_used"]) * qty))
             else:
                 rows.append({k: 0.0 for k, _ in CHARGE_COMPONENTS} | {"total": 0.0})
         comp = pd.DataFrame(rows, index=df.index)
@@ -213,6 +223,8 @@ def _simulate_shared_wallet(
     """
     units = sizer.units_per_lot
     df = trades_df.copy().reset_index(drop=True)
+    if "lot_units" not in df.columns:  # per-trade contract size (NIFTY default, SENSEX 20)
+        df["lot_units"] = units
     df["_entry_ts"] = pd.to_datetime(df["entry_time"])
     df["_exit_ts"] = pd.to_datetime(df["exit_time"])
 
@@ -233,7 +245,8 @@ def _simulate_shared_wallet(
         r = df.loc[i]
         raw = r.get("entry_opt_price")
         entry_prem = float(raw) if pd.notna(raw) and float(raw) > 0 else float(r["entry_spot"]) * 0.01
-        lot_cost = entry_prem * units
+        u = int(r["lot_units"])
+        lot_cost = entry_prem * u
 
         if kind == 1:  # entry
             affordable = int(cash // lot_cost) if lot_cost > 0 else 0
@@ -258,11 +271,11 @@ def _simulate_shared_wallet(
             }
         elif i in fills:  # exit of a filled trade
             f = fills[i]
-            qty = f["lots"] * units
+            qty = f["lots"] * u
             opt_pts = float(r.get("opt_points", 0.0))
             exit_prem = max(0.05, entry_prem + opt_pts)
             gross = round(opt_pts * qty, 2)
-            chg = round(sizer.calculate_options_charges(entry_prem * qty, exit_prem * qty)["total"], 2) if include_charges else 0.0
+            chg = round(_charges(sizer, r.get("exchange"), entry_prem * qty, exit_prem * qty)["total"], 2) if include_charges else 0.0
             slip_pts = (entry_prem + exit_prem) * slippage_pct if slippage_pct > 0 else slippage_pts
             slip = round(slip_pts * qty, 2)
             net = round(gross - chg - slip, 2)
@@ -278,9 +291,10 @@ def _simulate_shared_wallet(
     f_gross, f_chg, f_slip, f_net = [], [], [], []
     for k in filled_idx:
         f = fills[k]
-        g = round(float(df.loc[k, "opt_points"]) * units, 2)
-        c = round(sizer.calculate_options_charges(f["entry_prem"] * units, f["exit_prem"] * units)["total"], 2) if include_charges else 0.0
-        sl = round(f["slip_pts"] * units, 2)
+        u = int(df.loc[k, "lot_units"])
+        g = round(float(df.loc[k, "opt_points"]) * u, 2)
+        c = round(_charges(sizer, df.loc[k].get("exchange"), f["entry_prem"] * u, f["exit_prem"] * u)["total"], 2) if include_charges else 0.0
+        sl = round(f["slip_pts"] * u, 2)
         f_gross.append(g); f_chg.append(c); f_slip.append(sl); f_net.append(round(g - c - sl, 2))
     out["gross_pnl"] = f_gross
     out["fixed_charges"] = f_chg
@@ -496,6 +510,7 @@ def run_portfolio_backtest(
     tf_data_files: dict[int, str] | None = None,
     tag: str = "2026",
     shared_wallet: bool = False,
+    sensex_data_file: str | None = None,
 ) -> pd.DataFrame:
     """Run portfolio backtest across all enabled strategies in config/settings.yml."""
     cfg = get_settings()
@@ -545,8 +560,11 @@ def run_portfolio_backtest(
             tf_df["date"] = tf_df["datetime"].dt.date
             tf_cache[tf_key] = tf_df
 
+    # NIFTY candles only feed NIFTY strategies; a strategy on another index (SENSEX) is replayed separately below.
+    sensex_strats = [s for s in strategies if (s.config.params or {}).get("underlying", "NIFTY").upper() != "NIFTY"]
+    nifty_strats = [s for s in strategies if s not in sensex_strats]
     print(f"\nPortfolio: {cfg.portfolio_name} | Enabled Strategies: {len(strategies)}")
-    for strat in strategies:
+    for strat in nifty_strats:
         tf = strat.timeframe_minutes
         if tf not in tf_cache:
             if tf < base_tf:
@@ -579,6 +597,29 @@ def run_portfolio_backtest(
         strat_trades = _run_strategy_on_df(strat, eval_df, lot_size=cfg.lot_size, leg_filter=leg.upper())
         print(f"  - {strat.label} ({strat.strategy_id}, {tf}m): {len(strat_trades)} trades")
         all_trades.extend(strat_trades)
+
+    sx_trades: list[dict[str, Any]] = []
+    if sensex_strats and not shared_wallet:
+        print("\n  NOTE: SENSEX strategies skipped (" + ", ".join(x.strategy_id for x in sensex_strats)
+              + "): the fixed/compounding paths assume one lot size. Add --shared-wallet to include them.")
+    elif sensex_strats:
+        from scripts.run_sensex_backtest import SENSEX_LOT, run as run_sensex  # lazy: that script imports this one
+
+        sx_path = sensex_data_file or os.path.join(os.path.dirname(__file__), "..", "data", "sensex_5minute_from2020.csv")
+        if not os.path.exists(sx_path):
+            raise FileNotFoundError(f"SENSEX data file not found: {sx_path} (see scripts/fetch_historical.py --token 265)")
+        sx_df = pd.read_csv(sx_path)
+        sx_df["datetime"] = pd.to_datetime(sx_df["date"])
+        sx_df["date"] = sx_df["datetime"].dt.date
+        for strat in sensex_strats:
+            trades = [t for t in run_sensex(strat.config, sx_df, iv=0.14) if bt_start <= t["date"] <= bt_end]
+            for t in trades:
+                t.update(lot_units=SENSEX_LOT, exchange="BSE")
+            print(f"  - {strat.label} ({strat.strategy_id}, {strat.timeframe_minutes}m, SENSEX, BS-priced): {len(trades)} trades")
+            sx_trades.extend(trades)
+        for t in all_trades:
+            t.update(lot_units=cfg.lot_size, exchange="NFO")
+        all_trades.extend(sx_trades)
 
     if not all_trades:
         print("\nNo trades generated across portfolio during this period.")
@@ -690,7 +731,7 @@ def run_portfolio_backtest(
     # Summary Output
     print("\n" + "=" * 74)
     print(f"  PORTFOLIO BACKTEST SUMMARY: {cfg.portfolio_name}")
-    print(f"  Period: {bt_start} to {bt_end} | Strategies: {len(strategies)} | Mode: {'DYNAMIC' if use_comp else 'FIXED'}")
+    print(f"  Period: {bt_start} to {bt_end} | Strategies: {sim_df["strategy_id"].nunique()} | Mode: {'DYNAMIC' if use_comp else 'FIXED'}")
     if shared_wallet:
         print(
             f"  Wallet: SINGLE SHARED ("
@@ -738,7 +779,7 @@ def run_portfolio_backtest(
     generate_report(
         csv_path=out_path,
         html_path=html_path,
-        symbol_label=f"NIFTY ({cfg.portfolio_name})",
+        symbol_label=f"{'NIFTY+SENSEX' if sx_trades else 'NIFTY'} ({cfg.portfolio_name})",
         sizing_mode="DYNAMIC" if use_comp else "FIXED",
     )
     print(f"Saved portfolio HTML report to {html_path}")
@@ -770,6 +811,7 @@ def main() -> None:
         help="Single shared wallet: replay trades in time order, lock premium per open position, "
         "size from free cash (dynamic lots with --compounding or sizing.mode DYNAMIC, else base_lots), skip unaffordable trades",
     )
+    parser.add_argument("--sensex-data", type=str, default=None, help="SENSEX 5m CSV for enabled SENSEX strategies (default data/sensex_5minute_from2020.csv); they run only with --shared-wallet")
     args = parser.parse_args()
 
     s_date = datetime.strptime(args.start_date, "%Y-%m-%d").date() if args.start_date else None
@@ -793,6 +835,7 @@ def main() -> None:
         tf_data_files=tf_files or None,
         tag=args.tag,
         shared_wallet=args.shared_wallet,
+        sensex_data_file=args.sensex_data,
     )
 
 

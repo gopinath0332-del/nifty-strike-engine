@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.greeks import DEFAULT_RISK_FREE_RATE, bs_delta, bs_price, calculate_greeks
 from src.market_calendar import nifty_expiry_weekday, shift_to_previous_trading_day
+from src.underlyings import Underlying, get_underlying
 
 if TYPE_CHECKING:
     from kiteconnect import KiteConnect
@@ -94,6 +95,10 @@ def nearest_strike(value: float, step: int = 50) -> int:
     return round(value / step) * step
 
 
+class StrikeSelectionError(RuntimeError):
+    """No tradable contract could be chosen from live data (non-NIFTY underlyings never fall back to NIFTY symbols)."""
+
+
 # ======================================================================
 # Strike Selector Class (Live + Cached)
 # ======================================================================
@@ -101,10 +106,15 @@ def nearest_strike(value: float, step: int = 50) -> int:
 class StrikeSelector:
     """
     Intelligent Strike Selector using Zerodha Kite Connect live option chain quotes.
+
+    ``underlying`` picks the option exchange and contract name (NIFTY/NFO by default,
+    SENSEX/BFO for Strategy #7). The offline fallbacks only exist for NIFTY; for any
+    other underlying a missing live quote raises ``StrikeSelectionError`` instead.
     """
 
-    def __init__(self, kite: KiteConnect | None = None) -> None:
+    def __init__(self, kite: KiteConnect | None = None, underlying: str | Underlying = "NIFTY") -> None:
         self._kite = kite
+        self._ul = underlying if isinstance(underlying, Underlying) else get_underlying(underlying)
         self._cached_instruments: list[dict[str, Any]] | None = None
         self._cache_date: datetime.date | None = None
         self._last_selected_expiry: datetime.date | None = None
@@ -124,7 +134,7 @@ class StrikeSelector:
         return self._last_rolled
 
     def get_instruments(self) -> list[dict[str, Any]]:
-        """Fetch and cache NFO instruments list for current day."""
+        """Fetch and cache this underlying's option instruments for the current day."""
         today = datetime.date.today()
         if self._cached_instruments is not None and self._cache_date == today:
             return self._cached_instruments
@@ -133,15 +143,15 @@ class StrikeSelector:
             return []
 
         try:
-            logger.info("Fetching NFO instruments master from Kite...")
-            all_instruments = self._kite.instruments("NFO")
+            logger.info("Fetching %s instruments master from Kite...", self._ul.exchange)
+            all_instruments = self._kite.instruments(self._ul.exchange)
             nifty_options = [
                 inst for inst in all_instruments
-                if inst.get("name") == "NIFTY" and inst.get("instrument_type") in ("CE", "PE")
+                if inst.get("name") == self._ul.name and inst.get("instrument_type") in ("CE", "PE")
             ]
             self._cached_instruments = nifty_options
             self._cache_date = today
-            logger.info("Cached %d NIFTY option instruments for %s", len(nifty_options), today)
+            logger.info("Cached %d %s option instruments for %s", len(nifty_options), self._ul.name, today)
             return self._cached_instruments
         except Exception as exc:
             logger.warning("Failed to fetch Kite instruments: %s", exc)
@@ -209,7 +219,7 @@ class StrikeSelector:
         if not candidates:
             return target_expiry, {}, {}
 
-        sym_map = {f"NFO:{c['tradingsymbol']}": c for c in candidates}
+        sym_map = {f"{self._ul.exchange}:{c['tradingsymbol']}": c for c in candidates}
         try:
             ltp_data = self._kite.ltp(list(sym_map.keys()))
         except Exception as exc:
@@ -224,9 +234,11 @@ class StrikeSelector:
         option_type: str,
         current_date: datetime.date | None = None,
         roll_if_today: bool = True,
+        target_premium: float | None = None,
     ) -> tuple[str, float]:
         """
-        Scans candidate option contracts and picks the one with LTP closest to 1% of spot.
+        Scans candidate option contracts and picks the one with LTP closest to
+        ``target_premium`` (absolute rupees), or to 1% of spot when it is not given.
 
         Returns
         -------
@@ -237,11 +249,16 @@ class StrikeSelector:
         if option_type not in ("CE", "PE"):
             raise ValueError(f"option_type must be 'CE' or 'PE', got '{option_type}'")
 
-        target_premium = round(spot * 0.01, 2)
+        absolute = target_premium is not None
+        target_premium = round(float(target_premium), 2) if absolute else round(spot * 0.01, 2)
+        # An absolute target can sit far from ATM (deep ITM on expiry day), so scan wider.
         _, sym_map, ltp_data = self._fetch_candidate_ltps(
-            spot, option_type, strike_range=1200.0, current_date=current_date, roll_if_today=roll_if_today
+            spot, option_type, strike_range=max(1200.0, spot * 0.05) if absolute else 1200.0,
+            current_date=current_date, roll_if_today=roll_if_today,
         )
         if not ltp_data:
+            if self._ul.name != "NIFTY":
+                raise StrikeSelectionError(f"No live {self._ul.name} {option_type} quotes for strike selection")
             fallback_sym = select_strike_fallback(spot, option_type)
             return fallback_sym, target_premium
 
@@ -264,6 +281,10 @@ class StrikeSelector:
                 best_ltp = ltp
                 best_strike = float(inst["strike"])
 
+        if best_symbol and absolute and best_diff > 0.25 * target_premium:
+            raise StrikeSelectionError(
+                f"Nearest {self._ul.name} {option_type} to Rs{target_premium:.0f} is {best_symbol} at Rs{best_ltp:.2f} (more than 25% off)"
+            )
         if best_symbol:
             logger.info(
                 "Premium-based strike selected: spot=%.1f  target_prem=%.2f  "
@@ -272,6 +293,8 @@ class StrikeSelector:
             )
             return best_symbol, best_ltp
 
+        if self._ul.name != "NIFTY":
+            raise StrikeSelectionError(f"No priced {self._ul.name} {option_type} contract found")
         fallback_sym = select_strike_fallback(spot, option_type)
         return fallback_sym, target_premium
 
@@ -301,6 +324,8 @@ class StrikeSelector:
             spot, option_type, strike_range=1500.0, current_date=current_date, roll_if_today=roll_if_today
         )
         if not ltp_data or not target_expiry:
+            if self._ul.name != "NIFTY":
+                raise StrikeSelectionError(f"No live {self._ul.name} {option_type} quotes for strike selection")
             return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)
 
         eval_dt = now_dt or datetime.datetime.now(tz=IST)
@@ -349,6 +374,8 @@ class StrikeSelector:
             )
             return best_symbol, best_ltp
 
+        if self._ul.name != "NIFTY":
+            raise StrikeSelectionError(f"No priced {self._ul.name} {option_type} contract found")
         return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)
 
     def select(
@@ -360,11 +387,13 @@ class StrikeSelector:
         current_date: datetime.date | None = None,
         now_dt: datetime.datetime | None = None,
         roll_if_today: bool = True,
+        target_premium: float | None = None,
     ) -> tuple[str, float]:
         """Dispatch strike selection according to configured mode ('DELTA' or 'PREMIUM')."""
         if mode.strip().upper() == "PREMIUM":
             return self.select_by_premium(
-                spot, option_type, current_date=current_date, roll_if_today=roll_if_today
+                spot, option_type, current_date=current_date, roll_if_today=roll_if_today,
+                target_premium=target_premium,
             )
         return self.select_by_delta(
             spot,

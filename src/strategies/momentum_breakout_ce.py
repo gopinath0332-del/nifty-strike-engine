@@ -2,6 +2,7 @@
 src/strategies/momentum_breakout_ce.py
 ======================================
 Strategy #4: Momentum Breakout CE (MOMENTUM_BREAKOUT_CE_V1).
+Also runs Strategy #7: Sensex CE (SENSEX_CE_V1) with ``params.cpr_wide_threshold``.
 Also runs Strategy #5: Gap Up Call (GAP_UP_CALL_V1), 5m, with
 ``params.require_green_candle: true`` (entry also needs close > open)
 and an option stop-loss / stepped TSL when ``params.initial_sl_pct`` is set.
@@ -64,6 +65,12 @@ class MomentumBreakoutCEStrategy(BaseV9Strategy):
             result.ce_entry = False
         if self.config.params.get("require_green_candle", False) and candle.close <= candle.open:
             result.ce_entry = False
+        # Strategy #7: block entry on a wide CPR (width % of pivot >= threshold); unknown width also blocks.
+        wide_at = self.config.params.get("cpr_wide_threshold")
+        if wide_at is not None:
+            width = indicators.get("cpr_width_pct")
+            if width is None or width >= float(wide_at):
+                result.ce_entry = False
 
         if result.exit_reason.startswith("EOD"):
             result.exit_reason = f"EOD {self.config.eod_exit_time} Exit"

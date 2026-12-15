@@ -87,6 +87,7 @@ class BaseV9Strategy(BaseStrategy):
             "upper_bb": float(last["bb_upper"]) if pd.notna(last.get("bb_upper")) else None,
             "lower_bb": float(last["bb_lower"]) if pd.notna(last.get("bb_lower")) else None,
             "r1": float(last["r1"]) if pd.notna(last.get("r1")) else None,
+            "cpr_width_pct": float(last["cpr_width_pct"]) if pd.notna(last.get("cpr_width_pct")) else None,
             "s1": float(last["s1"]) if pd.notna(last.get("s1")) else None,
         }
         return annotated, indicators

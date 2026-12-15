@@ -34,6 +34,8 @@ except Exception:
     import pytz
     IST = pytz.timezone("Asia/Kolkata")
 
+from src.underlyings import UNDERLYINGS
+
 if TYPE_CHECKING:
     from kiteconnect import KiteConnect
     from src.discord_notifier import DiscordNotifier
@@ -371,7 +373,7 @@ class StateManager:
     def _find_broker_open_position(
         self, kite: KiteConnect, symbol: str | None = None, exclude: frozenset[str] | set[str] = frozenset()
     ) -> dict[str, Any] | None:
-        """Inspects Kite net positions for an open NIFTY option."""
+        """Inspects Kite net positions for an open option (NIFTY for blind scans, any supported underlying for a named symbol)."""
         try:
             positions_data = kite.positions()
             net_positions = positions_data.get("net", [])
@@ -379,7 +381,9 @@ class StateManager:
                 qty = int(pos.get("quantity", 0))
                 sym = str(pos.get("tradingsymbol", ""))
                 product = str(pos.get("product", ""))
-                if qty > 0 and sym.startswith("NIFTY") and (sym.endswith("CE") or sym.endswith("PE")):
+                # A named symbol (our own recorded position) may be any supported underlying; a blind scan stays NIFTY-only.
+                prefixes = tuple(UNDERLYINGS) if symbol else ("NIFTY",)
+                if qty > 0 and sym.startswith(prefixes) and (sym.endswith("CE") or sym.endswith("PE")):
                     if (symbol and sym != symbol) or sym in exclude:
                         continue
                     logger.info("Found open broker position: %s (qty=%d product=%s)", sym, qty, product)

@@ -117,7 +117,8 @@ def test_preseed_historical_candles_success(monkeypatch):
     # enabled strategy's params.warmup_candles) per unique timeframe, then fetch_daily_pivots()
     expected = min(len(sample_records), sm._effective_warmup_candles(sm._s))
     assert len(sm._candle_buffer) == expected
-    assert mock_kite.historical_data.call_count == 1 + len(sm._candle_builders)
+    # NIFTY: 1 pivots call + 1 per timeframe; each other underlying (SENSEX, Strategy #7): the same
+    assert mock_kite.historical_data.call_count == (1 + len(sm._candle_builders)) + (len(sm._ul_pivots) + len(sm._ul_builders))
 
     # Check candle fields
     first_candle = sm._candle_buffer[0]
@@ -545,7 +546,9 @@ def test_strategies_share_one_instrument_download(monkeypatch):
                         firestore=MagicMock(), state_manager=MagicMock())
 
     assert len(sm._slots) > 1
-    assert all(slot.order_manager._strike_selector is sm._strike_selector for slot in sm._slots)
-    for slot in sm._slots:
+    nifty_slots = [slot for slot in sm._slots if slot.underlying == "NIFTY"]
+    assert len(nifty_slots) > 1
+    assert all(slot.order_manager._strike_selector is sm._strike_selector for slot in nifty_slots)
+    for slot in nifty_slots:
         assert slot.order_manager._strike_selector.get_instrument("NIFTY01DEC2626000CE")["instrument_token"] == 111
     kite.instruments.assert_called_once_with("NFO")

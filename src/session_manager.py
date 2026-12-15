@@ -62,6 +62,7 @@ from src.position_sizer import PositionSizer
 from src.state_manager import StateManager
 from src.strategies import BaseStrategy, build_portfolio
 from src.strike_selector import StrikeSelector
+from src.underlyings import get_underlying
 from src.formatting import rs
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,7 @@ class _StrategySlot:
     order_manager: OrderManager
     state_manager: StateManager
     timeframe_minutes: int
+    underlying: str = "NIFTY"  # which index feeds this strategy (params.underlying)
 
 
 class SessionManager:
@@ -150,6 +152,8 @@ class SessionManager:
 
         # One selector for every strategy: one daily NFO instrument download, not one per strategy
         self._strike_selector = StrikeSelector(kite=self._kite)
+        # One selector per underlying (separate instrument list and exchange); NIFTY is the default one.
+        self._selectors: dict[str, StrikeSelector] = {"NIFTY": self._strike_selector}
 
         # Build enabled portfolio strategies
         self._strategies: list[BaseStrategy] = build_portfolio(settings)
@@ -164,6 +168,10 @@ class SessionManager:
                 owned_symbols.add(pos["symbol"])
 
         for idx, strat in enumerate(self._strategies):
+            ul = get_underlying((strat.config.params or {}).get("underlying"))
+            if ul.name not in self._selectors:
+                self._selectors[ul.name] = StrikeSelector(kite=self._kite, underlying=ul)
+            sp = strat.config.params or {}
             sm = (
                 state_manager
                 if (state_manager is not None and idx == 0)
@@ -176,7 +184,7 @@ class SessionManager:
                 kite=self._kite,
                 signal_engine=strat.signal_engine,
                 notifier=self._notifier,
-                lot_size=settings.lot_size,
+                lot_size=int(sp.get("lot_size", settings.lot_size)) if ul.name != "NIFTY" else settings.lot_size,
                 live_order_placement=settings.live_order_placement,
                 strategy_name=strat.name,
                 firestore_service=self._firestore,
@@ -193,7 +201,10 @@ class SessionManager:
                 timeframe_minutes=strat.timeframe_minutes,
                 portfolio_name=settings.portfolio_name,
                 broker_sync=not multi,
-                strike_selector=self._strike_selector,
+                strike_selector=self._selectors[ul.name],
+                underlying=ul.name,
+                target_premium=float(sp["target_premium"]) if sp.get("target_premium") is not None else None,
+                roll_if_expiry_day=bool(sp.get("roll_if_expiry_day", True)),
             )
 
             # Startup reconciliation and recovery for this strategy
@@ -228,7 +239,7 @@ class SessionManager:
                         reason=f"EOD {strat.config.eod_exit_time} Startup Watchdog Exit",
                         exit_price=0.0,
                         candle_time=now_ist_init,
-                        spot=self._spot or 0.0,
+                        spot=(self._spot if ul.name == "NIFTY" else 0.0) or 0.0,
                     )
 
             self._slots.append(
@@ -237,6 +248,7 @@ class SessionManager:
                     order_manager=om,
                     state_manager=sm,
                     timeframe_minutes=strat.timeframe_minutes,
+                    underlying=ul.name,
                 )
             )
 
@@ -267,7 +279,7 @@ class SessionManager:
 
         # Multi-timeframe CandleBuilders & rolling OHLCV buffers
         unique_timeframes = sorted(
-            {slot.timeframe_minutes for slot in self._slots}
+            {slot.timeframe_minutes for slot in self._slots if slot.underlying == "NIFTY"}
             or {settings.candle_interval_minutes}
         )
         self._candle_builders: dict[int, CandleBuilder] = {
@@ -288,6 +300,17 @@ class SessionManager:
         self._candle_builder = self._candle_builders[self._primary_timeframe]
         self._candle_buffer = self._candle_buffers[self._primary_timeframe]
 
+        # Other underlyings (e.g. SENSEX): own spot, candle builders/buffers and pivots, keyed by name / (name, tf).
+        # Empty unless an enabled strategy trades one, so NIFTY-only runs are unchanged.
+        extra_tfs = {(s.underlying, s.timeframe_minutes) for s in self._slots if s.underlying != "NIFTY"}
+        self._ul_builders: dict[tuple[str, int], CandleBuilder] = {
+            k: CandleBuilder(interval_minutes=k[1], market_hours_only=settings.enforce_market_hours) for k in extra_tfs
+        }
+        self._ul_buffers: dict[tuple[str, int], deque[dict]] = {k: deque(maxlen=300) for k in extra_tfs}
+        self._ul_pivots: dict[str, dict[str, float] | None] = {k[0]: None for k in extra_tfs}
+        self._ul_spot: dict[str, float] = {k[0]: 0.0 for k in extra_tfs}
+        self._ul_by_token: dict[int, str] = {get_underlying(n).spot_token: n for n in self._ul_pivots}
+
         # Cache official Daily Pivots (P, R1, S1) & pre-seed historical candles on startup
         # Skip during weekend, holiday, or post-market (>= 15:30) standby to avoid wasted API calls
         # and pre-login token errors; _start_active_session() warms them up before market open.
@@ -302,6 +325,8 @@ class SessionManager:
         )
         if should_warmup_on_init:
             self.fetch_daily_pivots()
+            for ul_name in self._ul_pivots:
+                self.fetch_daily_pivots(ul_name)
             preseed_cnt = self._effective_warmup_candles(settings)
             self.preseed_historical_candles(count=preseed_cnt)
         else:
@@ -400,32 +425,42 @@ class SessionManager:
         """Starts WebSocket and watchdog for an active trading session."""
         if not self._daily_pivots:
             self.fetch_daily_pivots()
-        if len(self._candle_buffer) < MIN_CANDLES:
+        for ul_name, piv in self._ul_pivots.items():
+            if not piv:
+                self.fetch_daily_pivots(ul_name)
+        if len(self._candle_buffer) < MIN_CANDLES or any(len(b) < MIN_CANDLES for b in self._ul_buffers.values()):
             preseed_cnt = self._effective_warmup_candles(self._s)
             self.preseed_historical_candles(count=preseed_cnt)
         self._intentional_stop = False
         self._recovering_ws = False
         self._consecutive_stale_reconnects = 0
-        # Download the NFO instrument list now, not inside the first entry signal
-        self._strike_selector.get_instruments()
+        # Download each option instrument list now, not inside the first entry signal
+        for selector in self._selectors.values():
+            selector.get_instruments()
         self._send_morning_briefing()
         threading.Thread(target=self._session_watchdog, name="SessionWatchdog", daemon=True).start()
         self._start_ticker()
 
-    def fetch_daily_pivots(self) -> dict[str, float] | None:
+    def _spot_for(self, underlying: str) -> float:
+        return self._spot if underlying == "NIFTY" else self._ul_spot.get(underlying, 0.0)
+
+    def fetch_daily_pivots(self, underlying: str = "NIFTY") -> dict[str, float] | None:
         """
         Fetches the official previous trading day's bar (interval='day') from Kite
         and calculates Traditional Daily Pivot Points: P, R1, S1.
         Matches TradingView's ta.pivot_point_levels('Traditional', 'D') exactly.
+        ``underlying`` picks the index (NIFTY by default); other indices keep their own pivots.
         """
+        ul = get_underlying(underlying)
+        cached = self._daily_pivots if ul.name == "NIFTY" else self._ul_pivots.get(ul.name)
         if not self._kite:
-            return self._daily_pivots
+            return cached
 
         try:
             today = datetime.now(tz=IST).date()
             from_dt = today - timedelta(days=6)
             records = self._kite.historical_data(
-                instrument_token=NIFTY_TOKEN,
+                instrument_token=ul.spot_token,
                 from_date=from_dt,
                 to_date=today,
                 interval="day",
@@ -445,7 +480,7 @@ class SessionManager:
                 r1 = round(2.0 * p - pl, 2)
                 s1 = round(2.0 * p - ph, 2)
 
-                self._daily_pivots = {
+                piv = {
                     "pivot": pivot,
                     "r1": r1,
                     "s1": s1,
@@ -453,15 +488,19 @@ class SessionManager:
                     "prev_high": ph,
                     "prev_low": pl,
                 }
+                if ul.name == "NIFTY":
+                    self._daily_pivots = piv
+                else:
+                    self._ul_pivots[ul.name] = piv
                 logger.info(
-                    "Official Daily Pivots cached: P=%.2f, R1=%.2f, S1=%.2f (from prev bar H=%.2f, L=%.2f, C=%.2f)",
-                    pivot, r1, s1, ph, pl, pc,
+                    "Official %s Daily Pivots cached: P=%.2f, R1=%.2f, S1=%.2f (from prev bar H=%.2f, L=%.2f, C=%.2f)",
+                    ul.name, pivot, r1, s1, ph, pl, pc,
                 )
-                return self._daily_pivots
+                return piv
         except Exception as exc:
-            logger.debug("Could not compute daily pivots from Kite daily data: %s", exc)
+            logger.debug("Could not compute %s daily pivots from Kite daily data: %s", ul.name, exc)
 
-        return self._daily_pivots
+        return cached
 
     def _effective_warmup_candles(self, settings: Settings) -> int:
         base = int(getattr(settings, "warmup_candles", 250))
@@ -485,18 +524,21 @@ class SessionManager:
         now_ist = datetime.now(tz=IST)
         from_dt = now_ist.date() - timedelta(days=10)
 
-        for tf, buf in self._candle_buffers.items():
+        all_buffers = [("NIFTY", tf, buf) for tf, buf in self._candle_buffers.items()]
+        all_buffers += [(ul_name, tf, buf) for (ul_name, tf), buf in self._ul_buffers.items()]
+        for ul_name, tf, buf in all_buffers:
+            token = get_underlying(ul_name).spot_token
             try:
                 interval_str = "minute" if tf == 1 else f"{tf}minute"
                 records = self._kite.historical_data(
-                    instrument_token=NIFTY_TOKEN,
+                    instrument_token=token,
                     from_date=from_dt,
                     to_date=now_ist,
                     interval=interval_str,
                 )
 
                 if not records:
-                    logger.warning("No historical %s candles returned for NIFTY 50 token %d.", interval_str, NIFTY_TOKEN)
+                    logger.warning("No historical %s candles returned for %s token %d.", interval_str, ul_name, token)
                     continue
 
                 recent_records = records[-count:] if len(records) > count else records
@@ -527,13 +569,14 @@ class SessionManager:
                     })
 
                 logger.info(
-                    "Pre-seeded %d historical %s candles into buffer (Buffer size: %d).",
+                    "Pre-seeded %d historical %s %s candles into buffer (Buffer size: %d).",
                     len(buf),
+                    ul_name,
                     interval_str,
                     len(buf),
                 )
             except Exception as exc:
-                logger.warning("Could not pre-seed historical %dm candles: %s", tf, exc)
+                logger.warning("Could not pre-seed historical %s %dm candles: %s", ul_name, tf, exc)
 
         return len(self._candle_buffer)
 
@@ -675,15 +718,15 @@ class SessionManager:
                 ]
 
                 if open_slots:
-                    exit_spot = self._spot
-                    if (not exit_spot or exit_spot <= 0) and self._kite:
-                        try:
-                            resp = self._kite.ltp(["NSE:NIFTY 50"])
-                            exit_spot = float(resp.get("NSE:NIFTY 50", {}).get("last_price", 0.0))
-                        except Exception as exc:
-                            logger.debug("Failed to fetch spot LTP during EOD watchdog exit: %s", exc)
-
                     for slot in open_slots:
+                        ul_key = get_underlying(slot.underlying).ltp_key
+                        exit_spot = self._spot_for(slot.underlying)
+                        if (not exit_spot or exit_spot <= 0) and self._kite:
+                            try:
+                                resp = self._kite.ltp([ul_key])
+                                exit_spot = float(resp.get(ul_key, {}).get("last_price", 0.0))
+                            except Exception as exc:
+                                logger.debug("Failed to fetch spot LTP during EOD watchdog exit: %s", exc)
                         om = slot.order_manager
                         eod_str = slot.strategy.config.eod_exit_time
                         strat_tag = slot.strategy.strategy_id
@@ -955,7 +998,7 @@ class SessionManager:
             reason=reason,
             exit_price=ltp,
             candle_time=ts.astimezone(IST),
-            spot=self._spot,
+            spot=self._spot_for(slot.underlying),
         ):
             return  # sell failed: position still open, keep its stop armed
         slot.strategy.on_exit_filled()
@@ -965,10 +1008,11 @@ class SessionManager:
         self._recovering_ws = False
         self._sync_option_subscriptions(subscribe_live=False)
         opt_tokens = list(self._option_tokens.keys())
-        all_tokens = [NIFTY_TOKEN] + opt_tokens
-        logger.info("WebSocket connected. Subscribing to NIFTY 50 (token %d) + %d option(s).", NIFTY_TOKEN, len(opt_tokens))
+        index_tokens = [NIFTY_TOKEN] + list(self._ul_by_token)
+        all_tokens = index_tokens + opt_tokens
+        logger.info("WebSocket connected. Subscribing to index token(s) %s + %d option(s).", index_tokens, len(opt_tokens))
         self._ticker.subscribe(all_tokens)
-        self._ticker.set_mode(self._ticker.MODE_FULL, [NIFTY_TOKEN])
+        self._ticker.set_mode(self._ticker.MODE_FULL, index_tokens)
         if opt_tokens:
             self._ticker.set_mode(self._ticker.MODE_LTP, opt_tokens)
 
@@ -978,6 +1022,9 @@ class SessionManager:
         for tick in ticks:
             tok = tick.get("instrument_token")
             if tok != NIFTY_TOKEN:
+                if tok in self._ul_by_token:
+                    self._on_underlying_tick(self._ul_by_token[tok], tick)
+                    continue
                 if tok in self._option_tokens:
                     opt_ltp: float = tick.get("last_price", 0.0)
                     opt_ts: datetime = tick.get("timestamp") or datetime.now(tz=timezone.utc)
@@ -1010,6 +1057,22 @@ class SessionManager:
                         args=(candle, tf),
                         daemon=True,
                     ).start()
+
+    def _on_underlying_tick(self, name: str, tick: dict) -> None:
+        """Index tick for a non-NIFTY underlying: update its spot and feed its candle builders."""
+        ltp: float = tick.get("last_price", 0.0)
+        if ltp <= 0:
+            return
+        vol: float = tick.get("volume_traded", 0.0)
+        ts: datetime = tick.get("timestamp") or datetime.now(tz=timezone.utc)
+        self._ul_spot[name] = ltp
+        for (ul_name, tf), builder in self._ul_builders.items():
+            if ul_name == name and builder.on_tick(ltp, vol, ts):
+                threading.Thread(
+                    target=self._process_closed_candle,
+                    args=(builder.last_closed_candle, tf, name),
+                    daemon=True,
+                ).start()
 
     def _on_close(self, ws, code, reason) -> None:  # noqa: ANN001
         if self._intentional_stop or self._recovering_ws:
@@ -1044,6 +1107,7 @@ class SessionManager:
         self,
         candle: Candle,
         timeframe_minutes: int | None = None,
+        underlying: str = "NIFTY",
     ) -> None:
         """
         Called (in a background thread) each time a candle closes for a timeframe.
@@ -1052,11 +1116,14 @@ class SessionManager:
         """
         try:
             tf = timeframe_minutes or self._primary_timeframe
-            buf = self._candle_buffers.get(tf, self._candle_buffer)
+            is_nifty = underlying == "NIFTY"
+            buf = self._candle_buffers.get(tf, self._candle_buffer) if is_nifty else self._ul_buffers[(underlying, tf)]
+            pivots = self._daily_pivots if is_nifty else self._ul_pivots.get(underlying)
+            spot = self._spot_for(underlying)
             ist_ts = candle.timestamp.astimezone(IST)
 
             # Track daily evaluation count (primary timeframe)
-            if tf == self._primary_timeframe:
+            if is_nifty and tf == self._primary_timeframe:
                 c_date = ist_ts.date()
                 if c_date != self._session_date:
                     self._candles_evaluated_today = 0
@@ -1083,11 +1150,11 @@ class SessionManager:
 
             df = pd.DataFrame(list(buf))
 
-            target_slots = [slot for slot in self._slots if slot.timeframe_minutes == tf]
+            target_slots = [slot for slot in self._slots if slot.timeframe_minutes == tf and slot.underlying == underlying]
             for slot in target_slots:
                 strat = slot.strategy
                 om = slot.order_manager
-                _, indicators = strat.compute_indicators(df, daily_pivots=self._daily_pivots)
+                _, indicators = strat.compute_indicators(df, daily_pivots=pivots)
 
                 logger.debug(
                     "[%s | %dm] Candle %s | C=%.2f bull=%s bear=%s RSI=%.1f",
@@ -1130,20 +1197,20 @@ class SessionManager:
                         reason=result.exit_reason,
                         exit_price=0.0,
                         candle_time=candle.timestamp,
-                        spot=self._spot,
+                        spot=spot,
                     ):
                         strat.on_exit_filled()
                         self._sync_option_subscriptions(subscribe_live=False)
                 elif result.ce_entry:
                     om.handle_ce_entry(
-                        spot=self._spot,
+                        spot=spot,
                         candle_time=candle.timestamp,
                         indicators=indicators,
                     )
                     self._sync_option_subscriptions(subscribe_live=True)
                 elif result.pe_entry:
                     om.handle_pe_entry(
-                        spot=self._spot,
+                        spot=spot,
                         candle_time=candle.timestamp,
                         indicators=indicators,
                     )
