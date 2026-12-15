@@ -272,13 +272,17 @@ class OrderManager:
         exit_order_id: str | None = None
         exit_product = self._open_product or self._default_product
 
+        # None = unknown (positions call failed): sell anyway. False = broker holds none: never sell.
+        broker_holds: bool | None = None
         if self._live:
             try:
                 positions_data = self._kite.positions()
-                net_positions = positions_data.get("net", []) if isinstance(positions_data, dict) else []
+                net_positions = positions_data.get("net") if isinstance(positions_data, dict) else None
                 if isinstance(net_positions, list):
+                    broker_holds = False
                     for pos in net_positions:
                         if str(pos.get("tradingsymbol", "")) == symbol and int(pos.get("quantity", 0)) > 0:
+                            broker_holds = True
                             broker_prod = str(pos.get("product") or "").upper()
                             if broker_prod:
                                 if broker_prod != exit_product:
@@ -291,6 +295,14 @@ class OrderManager:
             except Exception as exc:
                 logger.warning("Could not verify broker position product before exit: %s", exc)
 
+        if self._live and broker_holds is False:
+            # Already flat (earlier sell whose response was lost, or closed by hand): a SELL now would open a short.
+            logger.warning("Exit for %s skipped: broker holds no open quantity; recording the exit.", symbol)
+            self._notify.error(
+                f"{self._strategy_label}: exit SELL for {symbol} skipped, the broker shows no open quantity "
+                f"(already sold or closed manually). Recorded as exited; please check the Kite order book."
+            )
+        elif self._live:
             try:
                 sell = dict(
                     variety=KiteConnect.VARIETY_REGULAR,

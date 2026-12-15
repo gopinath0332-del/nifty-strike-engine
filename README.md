@@ -241,5 +241,5 @@ Now you don't have to touch anything while playing badminton—the bot logs in a
 | `LIVE_ORDER_PLACEMENT=false` | Default mode. All indicators, signals, and Discord alerts run in real-time, but **zero orders are sent to the exchange**. |
 | `trade.max_trades_per_day: 1` | Hard stop after **1 filled trade** (CE or PE). No re-entry allowed that day, even if conditions match again. |
 | `timing.entry_cutoff_time: "14:45"` | No new trades entered after 14:45 IST to avoid late-day chop. |
-| `timing.eod_exit_time: "15:20"` | Mandatory hard exit — all open positions force-closed at the strategy's EOD time (15:20 IST for Strategy #1, 15:10 for Strategy #2), enforced by a background watchdog. |
+| `timing.eod_exit_time: "15:20"` | Mandatory hard exit — all open positions force-closed at the strategy's EOD time (15:20 IST for Strategy #1, 15:10 for Strategy #2), enforced by a background watchdog that keeps running (over the REST API) even if the live WebSocket feed is lost for good. |
 | Expiry Auto-Roll | If today is the weekly expiry day (per the Kite instrument list), automatically trades **the next expiry's contract** to avoid last-hour expiry zeroing risk. |

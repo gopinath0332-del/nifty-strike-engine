@@ -109,6 +109,7 @@ def test_live_entry_and_exit_go_to_bfo_with_instrument_lot_size() -> None:
     assert notifier.ce_entry.call_args.kwargs["underlying"] == "SENSEX"
 
     kite.place_order.reset_mock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": om.open_symbol, "quantity": 20}]}  # bought, so held
     assert om.handle_exit("ST Flip Exit", candle_time=datetime(2026, 12, 15, 11, 0, tzinfo=IST), spot=80100.0)
     sell = kite.place_order.call_args.kwargs
     assert (sell["exchange"], sell["quantity"], sell["transaction_type"]) == ("BFO", 20, "SELL")

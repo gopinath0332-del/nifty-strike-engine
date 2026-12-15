@@ -118,6 +118,7 @@ class SessionManager:
         self._running: bool = False
         self._intentional_stop: bool = False
         self._recovering_ws: bool = False
+        self._ws_dead: bool = False  # reconnects exhausted: stop the stale-feed alerts and resets
 
         # Build Kite REST client (or use injected client)
         self._kite = (
@@ -160,11 +161,12 @@ class SessionManager:
         self._slots: list[_StrategySlot] = []
         now_ist_init = datetime.now(tz=IST)
         multi = len(self._strategies) > 1
-        # Today's contracts each strategy already owns, so orphan adoption never takes a sibling's position.
+        # Contracts each strategy's state file claims (today's, or one carried overnight that reconcile re-checks
+        # with the broker), so orphan adoption never takes a sibling's position.
         owned_symbols = set()
         for strat in self._strategies:
             pos = StateManager(state_file=f"data/active_position_{strat.strategy_id}.json").load_active_position()
-            if pos and pos.get("date") == now_ist_init.date().isoformat():
+            if pos:
                 owned_symbols.add(pos["symbol"])
 
         for idx, strat in enumerate(self._strategies):
@@ -275,7 +277,10 @@ class SessionManager:
 
         # Option token subscriptions for tick-by-tick SL / Trailing SL
         self._option_tokens: dict[int, list[_StrategySlot]] = {}
-        self._sync_option_subscriptions(subscribe_live=False)
+        # Tokens subscribed on the current connection; candle, SL and connect threads all sync, so one lock.
+        self._subscribed: set[int] = set()
+        self._sub_lock = threading.Lock()
+        self._sync_option_subscriptions()
 
         # Multi-timeframe CandleBuilders & rolling OHLCV buffers
         unique_timeframes = sorted(
@@ -761,7 +766,7 @@ class SessionManager:
 
                 # 3. WebSocket Health Guard (Tick Heartbeat)
                 # Evaluated during active trading hours (09:15 to 15:30 IST)
-                if time(9, 15) <= now_t < time(15, 30):
+                if time(9, 15) <= now_t < time(15, 30) and not self._ws_dead:
                     if self._ticker is not None and self._last_tick_time is not None:
                         stale_sec = _time.time() - self._last_tick_time
                         if stale_sec > 60.0:
@@ -943,11 +948,17 @@ class SessionManager:
             logger.debug("Could not resolve instrument_token for %s: %s", symbol, exc)
         return None
 
-    def _sync_option_subscriptions(self, subscribe_live: bool = False) -> None:
+    def _sync_option_subscriptions(self) -> None:
         """
         Keep strategy trailing-stop state and WebSocket option token subscriptions
-        synchronized with currently open positions.
+        synchronized with currently open positions. Any caller subscribes every
+        open position's token not yet subscribed, so a sync from another thread
+        can never hide a new position's token from its stop-loss.
         """
+        with self._sub_lock:
+            self._sync_option_subscriptions_locked()
+
+    def _sync_option_subscriptions_locked(self) -> None:
         new_map: dict[int, list[_StrategySlot]] = {}
         for slot in self._slots:
             om = slot.order_manager
@@ -964,13 +975,14 @@ class SessionManager:
                 if tsl is not None and tsl.is_active:
                     tsl.clear()
 
-        added = [tok for tok in new_map if tok not in self._option_tokens]
         self._option_tokens = new_map
+        added = [tok for tok in new_map if tok not in self._subscribed]
 
-        if subscribe_live and added and self._ticker is not None:
+        if added and self._ticker is not None:
             try:
                 self._ticker.subscribe(added)
                 self._ticker.set_mode(self._ticker.MODE_LTP, added)
+                self._subscribed.update(added)
                 logger.info("Subscribed option token(s) for tick SL/TSL: %s", added)
             except Exception as exc:
                 logger.warning("Failed to subscribe option token(s) %s: %s", added, exc)
@@ -1002,19 +1014,17 @@ class SessionManager:
         ):
             return  # sell failed: position still open, keep its stop armed
         slot.strategy.on_exit_filled()
-        self._sync_option_subscriptions(subscribe_live=False)
+        self._sync_option_subscriptions()
 
     def _on_connect(self, ws, response) -> None:  # noqa: ANN001
         self._recovering_ws = False
-        self._sync_option_subscriptions(subscribe_live=False)
-        opt_tokens = list(self._option_tokens.keys())
         index_tokens = [NIFTY_TOKEN] + list(self._ul_by_token)
-        all_tokens = index_tokens + opt_tokens
-        logger.info("WebSocket connected. Subscribing to index token(s) %s + %d option(s).", index_tokens, len(opt_tokens))
-        self._ticker.subscribe(all_tokens)
+        logger.info("WebSocket connected. Subscribing to index token(s) %s.", index_tokens)
+        self._ticker.subscribe(index_tokens)
         self._ticker.set_mode(self._ticker.MODE_FULL, index_tokens)
-        if opt_tokens:
-            self._ticker.set_mode(self._ticker.MODE_LTP, opt_tokens)
+        with self._sub_lock:
+            self._subscribed.clear()  # a new connection starts with no option subscriptions
+            self._sync_option_subscriptions_locked()
 
     def _on_ticks(self, ws, ticks: list[dict]) -> None:  # noqa: ANN001
         self._last_tick_time = _time.time()
@@ -1095,9 +1105,13 @@ class SessionManager:
         logger.warning("WebSocket reconnecting (attempt %d)…", attempts_count)
 
     def _on_noreconnect(self, ws) -> None:  # noqa: ANN001
-        logger.critical("WebSocket exhausted reconnect attempts. Shutting down.")
-        self._notifier.error("WebSocket lost connection permanently. Bot is offline.")
-        self._running = False
+        # Keep _running: the watchdog must still do the EOD exits over REST and the 15:30 stop.
+        self._ws_dead = True
+        logger.critical("WebSocket exhausted reconnect attempts. No live ticks; watchdog keeps EOD exits running.")
+        self._notifier.error(
+            "WebSocket lost connection permanently. No live ticks, so no candle signals or option stop-losses.\n"
+            "The watchdog still force-closes open positions at each strategy's EOD time and stops at 15:30."
+        )
 
     # ------------------------------------------------------------------
     # Candle processing pipeline
@@ -1200,21 +1214,21 @@ class SessionManager:
                         spot=spot,
                     ):
                         strat.on_exit_filled()
-                        self._sync_option_subscriptions(subscribe_live=False)
+                        self._sync_option_subscriptions()
                 elif result.ce_entry:
                     om.handle_ce_entry(
                         spot=spot,
                         candle_time=candle.timestamp,
                         indicators=indicators,
                     )
-                    self._sync_option_subscriptions(subscribe_live=True)
+                    self._sync_option_subscriptions()
                 elif result.pe_entry:
                     om.handle_pe_entry(
                         spot=spot,
                         candle_time=candle.timestamp,
                         indicators=indicators,
                     )
-                    self._sync_option_subscriptions(subscribe_live=True)
+                    self._sync_option_subscriptions()
 
         except Exception as exc:
             logger.exception("Unhandled error in _process_closed_candle: %s", exc)

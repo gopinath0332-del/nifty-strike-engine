@@ -18,6 +18,9 @@ Based on a comprehensive review of the entire codebase ([`src/`](src), [`scripts
 - **Improvement**:
   - Save active state to a local JSON file (`data/active_position.json`) on entry and remove it on exit.
   - On startup, reconcile with `kite.positions()["net"]` to re-adopt any open NFO intraday position.
+- **Status (done)**: per-strategy `data/active_position_<id>.json` plus broker reconciliation. Live safeguards:
+  - A state file from a previous day is checked against the broker before it is dropped, so an NRML position carried overnight is re-adopted (with a Discord alert) instead of forgotten.
+  - An exit skips its SELL when Kite shows no open quantity for the contract (an earlier sell whose response was lost, or a manual close), so a retry never opens a short.
 
 #### C. Account Margin Pre-Check
 

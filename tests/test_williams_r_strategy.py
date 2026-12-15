@@ -7,6 +7,8 @@ and Strategy #2 (WILLIAMS_R_CE_V1).
 
 from __future__ import annotations
 
+import threading
+
 from datetime import datetime, timezone
 import zoneinfo
 
@@ -248,12 +250,48 @@ def test_live_session_subscribes_open_option_token() -> None:
     om._strike_selector.get_instrument.return_value = {"instrument_token": 12345}
     sm = SessionManager.__new__(SessionManager)
     sm._slots = [_StrategySlot(strategy=s, order_manager=om, state_manager=None, timeframe_minutes=3)]
-    sm._option_tokens, sm._ticker = {}, None
+    sm._option_tokens, sm._ticker, sm._subscribed, sm._sub_lock = {}, None, set(), threading.Lock()
 
     sm._sync_option_subscriptions()
 
     assert sm._option_tokens == {12345: sm._slots}
     assert s.on_option_tick(174.0) == (True, "Stop Loss (-13%)")
+
+
+def test_new_position_token_subscribed_even_if_another_thread_syncs_first() -> None:
+    """Strategy 1 exits (and syncs) between Strategy 7's buy and its own sync: the new token must still be subscribed."""
+    from unittest.mock import MagicMock
+
+    from src.session_manager import SessionManager, _StrategySlot
+
+    s = _make_strategy()
+    s.on_entry_filled("CE")
+    om = MagicMock(open_symbol="NIFTY16DEC2625900CE", entry_price=200.0)
+    om._strike_selector.get_instrument.return_value = {"instrument_token": 12345}
+    sm = SessionManager.__new__(SessionManager)
+    sm._slots = [_StrategySlot(strategy=s, order_manager=om, state_manager=None, timeframe_minutes=3)]
+    sm._option_tokens, sm._ticker, sm._subscribed, sm._sub_lock = {}, MagicMock(), set(), threading.Lock()
+
+    sm._sync_option_subscriptions()  # the other strategy's exit thread
+    sm._sync_option_subscriptions()  # the entry's own sync
+
+    sm._ticker.subscribe.assert_called_once_with([12345])
+    assert sm._subscribed == {12345}
+
+
+def test_reconnect_exhausted_keeps_watchdog_running() -> None:
+    """The watchdog does the EOD exits over REST; stopping it would leave positions open overnight."""
+    from unittest.mock import MagicMock
+
+    from src.session_manager import SessionManager
+
+    sm = SessionManager.__new__(SessionManager)
+    sm._notifier, sm._running = MagicMock(), True
+
+    sm._on_noreconnect(None)
+
+    assert sm._running is True and sm._ws_dead is True
+    sm._notifier.error.assert_called_once()
 
 
 def test_failed_stop_exit_keeps_strategy_and_stop_armed():

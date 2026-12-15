@@ -400,3 +400,41 @@ def test_kite_system_tags_do_not_block_orphan_adoption(tmp_path):
                                  "transaction_type": "BUY", "filled_quantity": 65, "average_price": 250.0}]
     result, om, _, _ = _reconcile(tmp_path, "strategy_1", kite, adopt_orphans=True)
     assert result["status"] == "orphan_position_adopted" and om.open_symbol == sym
+
+
+def _yesterday_position(state_mgr, symbol: str) -> None:
+    state_mgr.record_entry(trade_id="T_YDAY", symbol=symbol, option_type="CE", entry_price=300.0,
+                           entry_time=datetime.now(tz=IST), qty=20, spot_price=80000.0, product="NRML")
+    pos = state_mgr.load_active_position()
+    pos["date"] = (datetime.now(tz=IST).date() - timedelta(days=1)).isoformat()
+    state_mgr.save_state(pos)
+
+
+def test_live_stale_file_still_open_at_broker_is_readopted(state_mgr, temp_state_file):
+    """An NRML position carried overnight (failed EOD sell, Pi down) must not be forgotten next morning."""
+    sym = "SENSEX26D1780000CE"  # SENSEX: the blind orphan scan is NIFTY-only, so only this path can save it
+    _yesterday_position(state_mgr, sym)
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": sym, "product": "NRML", "quantity": 20, "average_price": 300.0}]}
+    engine, om, notifier = SignalEngine(), MagicMock(), MagicMock()
+
+    result = state_mgr.reconcile(kite=kite, order_manager=om, signal_engine=engine, live_mode=True, notifier=notifier)
+
+    assert result["status"] == "recovered_live_position"
+    assert engine.position == "CE"
+    assert om.restore_state.call_args.kwargs["symbol"] == sym
+    assert os.path.exists(temp_state_file)
+    assert "OVERNIGHT" in notifier.info.call_args.args[0]
+
+
+def test_live_stale_file_closed_at_broker_is_a_fresh_day(state_mgr, temp_state_file):
+    _yesterday_position(state_mgr, "NIFTY12NOV2624600CE")
+    kite = MagicMock()
+    kite.positions.return_value = {"net": []}
+    engine = SignalEngine()
+
+    result = state_mgr.reconcile(kite=kite, order_manager=MagicMock(), signal_engine=engine, live_mode=True)
+
+    assert result["status"] == "fresh_day"
+    assert engine.trade_today == 0  # yesterday's trade must not block today's entries
+    assert not os.path.exists(temp_state_file)

@@ -195,8 +195,9 @@ class StateManager:
         if active_pos is not None:
             saved_date = active_pos.get("date", "")
 
-            # Stale position from a previous calendar day
-            if saved_date != today_str:
+            # Stale position from a previous calendar day. Live: NRML positions can survive the night
+            # (failed EOD sell, Pi down), so the broker check below decides instead of deleting blind.
+            if saved_date != today_str and not (live_mode and kite):
                 logger.warning(
                     "Found stale active position from %s on disk. Cleaning up for fresh day %s.",
                     saved_date, today_str,
@@ -240,11 +241,20 @@ class StateManager:
                         f"• Entry Price: ₹{broker_fill:.2f}\n"
                         f"• Status: Re-linked to active trailing stop & 15:00 EOD exit."
                     )
+                    if saved_date != today_str:
+                        recovery_msg += f"\n• ⚠️ Held OVERNIGHT from {saved_date}: check it; it exits on the next signal or at EOD today."
                     logger.warning(recovery_msg)
                     if notifier:
                         notifier.info(recovery_msg)
 
                     return {"status": "recovered_live_position", "trade_today": 1, "symbol": broker_sym}
+                elif saved_date != today_str:
+                    # Yesterday's position is closed at the broker: a normal fresh day.
+                    logger.warning("Stale position %s from %s is closed on broker. Fresh day %s.", symbol, saved_date, today_str)
+                    self.record_exit()
+                    signal_engine.restore_state(position=None, trade_today=0, last_reset_date=today)
+                    order_manager.restore_state(symbol=None, entry_price=None, trade_id=None)
+                    return {"status": "fresh_day", "trade_today": 0, "open_position": None}
                 else:
                     # File exists but position was closed on broker while offline!
                     logger.warning("Position %s was closed on broker while offline. Removing json file.", symbol)

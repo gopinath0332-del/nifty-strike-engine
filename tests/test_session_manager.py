@@ -552,3 +552,29 @@ def test_strategies_share_one_instrument_download(monkeypatch):
     for slot in nifty_slots:
         assert slot.order_manager._strike_selector.get_instrument("NIFTY01DEC2626000CE")["instrument_token"] == 111
     kite.instruments.assert_called_once_with("NFO")
+
+
+def test_overnight_position_of_one_strategy_is_not_adopted_by_another(monkeypatch, tmp_path):
+    """Strategy 2 carried a NIFTY NRML position overnight: Strategy 1's orphan scan must leave it to Strategy 2."""
+    import json
+
+    settings = _mock_settings()
+    settings.live_order_placement = True
+    monkeypatch.chdir(tmp_path)  # state files are relative data/ paths: never touch the real ones
+    sym = "NIFTY26D2224600CE"
+    yday = (datetime.now(tz=IST).date() - timedelta(days=1)).isoformat()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "active_position_strategy_2.json").write_text(json.dumps(
+        {"date": yday, "trade_id": "T1", "symbol": sym, "option_type": "CE", "entry_price": 250.0,
+         "qty": 65, "product": "NRML"}))
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": sym, "product": "NRML", "quantity": 65, "average_price": 250.0}]}
+    kite.orders.return_value = []
+    today = datetime.now(tz=IST).date()
+    _mock_premarket_datetime(monkeypatch, datetime(today.year, today.month, today.day, 8, 55, tzinfo=IST))
+
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=MagicMock(), firestore=MagicMock())
+
+    owners = {slot.strategy.strategy_id: slot.order_manager.open_symbol for slot in sm._slots}
+    assert owners["strategy_2"] == sym
+    assert [sid for sid, s in owners.items() if s == sym] == ["strategy_2"]

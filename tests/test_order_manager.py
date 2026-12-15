@@ -306,6 +306,7 @@ def test_live_orders_pass_market_protection():
     )
     assert mock_kite.place_order.call_args_list[0].kwargs["market_protection"] == -1
 
+    mock_kite.positions.return_value = _held("NIFTY26D0125900CE")
     order_mgr.handle_exit(reason="ST Flip Exit", candle_time=now, spot=25900.0)
     assert mock_kite.place_order.call_args_list[1].kwargs["market_protection"] == -1
 
@@ -442,6 +443,7 @@ def test_configured_nrml_product_used_for_entry_state_and_reset():
     assert mock_state.record_entry.call_args.kwargs["product"] == "NRML"
     assert order_mgr.open_product == "NRML"
 
+    mock_kite.positions.return_value = _held("NIFTY26NOV25000CE", product="NRML")
     order_mgr.handle_exit(
         reason="EOD 15:20 Exit",
         candle_time=datetime(2026, 11, 25, 15, 25, tzinfo=IST),
@@ -637,9 +639,15 @@ def test_buy_and_sell_orders_carry_strategy_tag():
 
     om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
             candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+    kite.positions.return_value = _held("NIFTY12NOV2624600CE")
     om.handle_exit(reason="ST Flip Exit")
 
     assert [c.kwargs["tag"] for c in kite.place_order.call_args_list] == ["strategy4", "strategy4"]
+
+
+def _held(symbol: str, qty: int = 65, product: str = "") -> dict:
+    """Kite positions reply once our buy filled: the broker holds the contract."""
+    return {"net": [{"tradingsymbol": symbol, "quantity": qty, "product": product}]}
 
 
 def _tagged_live_om(place_order_effects):
@@ -652,6 +660,7 @@ def _tagged_live_om(place_order_effects):
                       live_order_placement=True, state_manager=MagicMock(), strategy_id="strategy_4", broker_sync=False)
     om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
             candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+    kite.positions.return_value = _held("NIFTY12NOV2624600CE")
     return kite, om
 
 
@@ -729,3 +738,24 @@ def test_two_threads_exiting_together_send_one_sell():
 
     assert sells == ["SELL"]
     assert results == [True, True] and om.open_symbol is None
+
+
+def test_exit_skips_sell_when_broker_already_flat():
+    """An earlier SELL whose response was lost (or a manual close) left nothing to sell: selling again opens a short."""
+    kite, om = _tagged_live_om(["BUY_1", "SELL_2"])
+    kite.positions.return_value = {"net": [{"tradingsymbol": "NIFTY12NOV2624600CE", "quantity": 0}]}
+
+    assert om.handle_exit(reason="EOD 15:10 Watchdog Exit") is True
+
+    assert kite.place_order.call_count == 1  # only the BUY
+    assert om.open_symbol is None and om._engine.position is None
+    assert "skipped" in om._notify.error.call_args.args[0]
+
+
+def test_exit_still_sells_when_broker_positions_unknown():
+    """If Kite's positions call fails we cannot tell, so the exit must still be sent."""
+    kite, om = _tagged_live_om(["BUY_1", "SELL_2"])
+    kite.positions.side_effect = Exception("positions API down")
+
+    assert om.handle_exit(reason="ST Flip Exit") is True
+    assert kite.place_order.call_args.kwargs["transaction_type"] == "SELL"
