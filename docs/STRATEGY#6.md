@@ -2,7 +2,7 @@
 
 CE-only, 3-minute NIFTY options-buying strategy. Code: `src/strategies/overbought_zone_ce.py`
 (extends `MomentumBreakoutCEStrategy`). All values live in `config/settings.yml` → `portfolio.strategies[strategy_6]`.
-**Status: `enabled: false`** (3m, Supertrend factor 2.0, 15% option stop-loss).
+**Status: `enabled: false`** (3m, Supertrend factor 2.0, 15% option stop-loss). It was re-enabled briefly to compare it against the portfolio with Strategy #7; that comparison is at the end, and you switched it off again.
 
 ## Indicators
 | Indicator | Setting |
@@ -93,3 +93,20 @@ Strategy #6 is left disabled in the portfolio. Reasons (Backtest C and earlier r
 - Standalone profit depends on 5 trades held to EOD (+₹28,215); everything else nets about zero. Not a robust edge.
 - Every variant tried (ST factor 3, 5m timeframe) was worse; 3m / ST(10,2) / 15% SL is the best found.
 Re-enable only after new evidence (e.g. out-of-sample data or a filter that fixes the 2021 and 2024-25 losses).
+
+## Re-test: portfolio comparison with Strategy #7 (Sensex, delta 0.50)
+
+Shared wallet, fixed 1 lot, 2020-01-01 to 2026-12-11, ₹1,00,000 start, net of charges and 0.5% slippage per side. Strategies 1, 2, 3, 4, 5 and 7 (#7 Sensex at delta 0.50) with and without #6:
+
+| | Without #6 | With #6 |
+|---|---|---|
+| Trades | 1,964 | 2,141 |
+| Net P&L | +₹6,11,382 | +₹6,27,720 |
+| Max drawdown | 22.76% (Feb 2021) | 30.42% (Jun 2021) |
+| Max concurrent positions | 5 | 6 |
+
+Strategy #6 alone: 177 trades, 43.5% win rate, +₹16,338 net (costs ₹31,979), worst trade -₹2,478. Its P&L by exit: 5 EOD-held trades +₹28,215, 124 Supertrend-flip exits +₹63,602, 48 stop-outs (-15%) -₹75,479. By year: 2020 -₹8,883, 2021 -₹8,724, 2022 +₹29,437, 2023 +₹13,134, 2024 -₹5,028, 2025 -₹5,901, 2026 +₹2,303. Effect on the portfolio by year: 2020 -₹8,883, 2021 -₹8,724, 2022 +₹29,437, 2023 +₹13,134, 2024 -₹5,028, 2025 -₹5,901, 2026 +₹2,303.
+
+It adds 2.7% to portfolio profit but raises the maximum drawdown by 7.7 points, and four of seven years lose money. The earlier conclusion still holds.
+
+**Decision: disabled again.**

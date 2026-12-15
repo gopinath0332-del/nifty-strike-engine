@@ -178,9 +178,9 @@ portfolio:
       name: "OVERBOUGHT_ZONE_CE_V1"
       label: "Strategy #6 — Overbought Zone"
       description: "3m CE-only Supertrend(10,2) + RSI(14) > 78 + CCI(20) > 280 + Williams %R(14) > -15 + daily Pivot R1 + BB(20,3) breakout; exit on ST flip, -15% option SL or EOD 15:20"
-      # DISABLED: adds only ~₹25k net (6% of portfolio profit) but deepens portfolio max drawdown
-      # 38.67% -> 44.95% and worsens 2021 (-₹7.6k -> -₹16.3k); profit rests on 5 EOD-held trades.
-      # See docs/STRATEGY#6.md (Backtest C).
+      # DISABLED (re-tested with Strategy #7, 2020-2026): adds only ~₹16k net (2.7% of portfolio profit) but deepens
+      # portfolio max drawdown 22.76% -> 30.42%, and 4 of 7 years lose money. Earlier test: 38.67% -> 44.95%.
+      # See docs/STRATEGY#6.md (Backtest C and the re-enabled comparison).
       enabled: false
       timeframe_minutes: 3
       max_trades_per_day: 1
