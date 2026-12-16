@@ -61,6 +61,7 @@ from src.order_manager import OrderManager
 from src.position_sizer import PositionSizer
 from src.signal_engine import SignalEngine
 from src.state_manager import StateManager
+from src.formatting import rs
 
 logger = logging.getLogger(__name__)
 signals_logger = logging.getLogger("signals")
@@ -508,7 +509,7 @@ class SessionManager:
             logger.info(
                 "Morning briefing dispatched to Discord: User=%s, Cash=%s, Pivots(P=%.2f, R1=%.2f, S1=%.2f)",
                 user_id,
-                f"₹{available_cash:,.2f}" if available_cash is not None else "N/A",
+                f"{rs(available_cash, 2)}" if available_cash is not None else "N/A",
                 pivot or 0.0,
                 r1 or 0.0,
                 s1 or 0.0,
@@ -569,7 +570,7 @@ class SessionManager:
         """
         Continuous background watchdog running during active market session:
           1. Hard EOD Exit Guard: Ensures open positions are force-closed at eod_exit_time
-             (default 15:00 IST), completely independent of whether WebSocket ticks or candles arrive.
+             completely independent of whether WebSocket ticks or candles arrive.
           2. WebSocket Health Guard: Detects stalled feeds (>60s without ticks during market hours)
              and triggers automatic connection reset.
           3. Market Close Guard: Dispatches EOD summary and shuts down session at 15:30 IST.
@@ -586,7 +587,7 @@ class SessionManager:
                 now_ist = datetime.now(tz=IST)
                 now_t = now_ist.time()
 
-                # 1. Hard EOD Exit Guard (at or after 15:00 IST)
+                # 1. Hard EOD Exit Guard (at or after eod_exit_time)
                 if now_t >= eod_target and self._order_mgr.open_symbol is not None:
                     open_sym = self._order_mgr.open_symbol
                     logger.warning(
@@ -717,7 +718,7 @@ class SessionManager:
                 logger.debug("Could not fetch NIFTY OHLC for EOD summary: %s", exc)
 
         range_str = (
-            f"₹{day_low:,.2f} – ₹{day_high:,.2f}"
+            f"{rs(day_low, 2)} – {rs(day_high, 2)}"
             if (day_high and day_low and day_high > 0 and day_low > 0)
             else "N/A"
         )

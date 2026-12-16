@@ -24,7 +24,7 @@ Exit conditions
 ---------------
   Supertrend flip  : CE held AND bear_trend  → "ST Flip Exit"
                      PE held AND bull_trend  → "ST Flip Exit"
-  Hard EOD exit    : time >= EOD_EXIT_TIME AND open position → "EOD 15:00 Exit"
+  Hard EOD exit    : time >= EOD_EXIT_TIME AND open position → "EOD <HH:MM> Exit"
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class SignalEngine:
     entry_cutoff : datetime.time
         No new entries at or after this time (default 14:45 IST).
     eod_exit     : datetime.time
-        Force-close all positions at this time (default 15:00 IST).
+        Force-close all positions at this time (production: timing.eod_exit_time).
     """
 
     def __init__(
@@ -211,7 +211,7 @@ class SignalEngine:
                 result.exit_ce    = True
             else:
                 result.exit_pe    = True
-            result.exit_reason = "EOD 15:00 Exit"
+            result.exit_reason = f"EOD {self.eod_exit:%H:%M} Exit"
             logger.info("EOD exit triggered at %s", candle_time)
             return result
 

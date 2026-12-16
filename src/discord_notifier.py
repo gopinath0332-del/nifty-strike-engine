@@ -16,6 +16,7 @@ Embed colours
 """
 
 from __future__ import annotations
+from src.formatting import rs
 
 import logging
 import queue
@@ -103,21 +104,21 @@ class DiscordNotifier:
         if expiry:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
-            ("NIFTY Spot", f"₹{spot:,.2f}", True),
+            ("NIFTY Spot", f"{rs(spot, 2)}", True),
             ("Lot Size", f"{qty} units (1 lot)", True),
         ])
         if entry_price is not None:
             margin = entry_price * qty
             fields.extend([
-                ("Entry Premium", f"₹{entry_price:,.2f}", True),
-                ("Margin Used", f"₹{margin:,.2f}", True),
+                ("Entry Premium", f"{rs(entry_price, 2)}", True),
+                ("Margin Used", f"{rs(margin, 2)}", True),
             ])
         if iv is not None and delta is not None:
             fields.append(("Greeks (IV / Delta)", f"IV: **{iv:.1f}%** | Δ: **{delta:+.3f}**", True))
         fields.extend([
             ("RSI (14)", f"{rsi:.1f}", True),
-            ("Upper BB", f"₹{upper_bb:,.2f}", True),
-            ("Pivot R1", f"₹{r1:,.2f}", True),
+            ("Upper BB", f"{rs(upper_bb, 2)}", True),
+            ("Pivot R1", f"{rs(r1, 2)}", True),
             ("Trigger Time", _fmt_time(candle_time), True),
         ])
 
@@ -148,21 +149,21 @@ class DiscordNotifier:
         if expiry:
             fields.append(("Expiry", str(expiry), True))
         fields.extend([
-            ("NIFTY Spot", f"₹{spot:,.2f}", True),
+            ("NIFTY Spot", f"{rs(spot, 2)}", True),
             ("Lot Size", f"{qty} units (1 lot)", True),
         ])
         if entry_price is not None:
             margin = entry_price * qty
             fields.extend([
-                ("Entry Premium", f"₹{entry_price:,.2f}", True),
-                ("Margin Used", f"₹{margin:,.2f}", True),
+                ("Entry Premium", f"{rs(entry_price, 2)}", True),
+                ("Margin Used", f"{rs(margin, 2)}", True),
             ])
         if iv is not None and delta is not None:
             fields.append(("Greeks (IV / Delta)", f"IV: **{iv:.1f}%** | Δ: **{delta:+.3f}**", True))
         fields.extend([
             ("RSI (14)", f"{rsi:.1f}", True),
-            ("Lower BB", f"₹{lower_bb:,.2f}", True),
-            ("Pivot S1", f"₹{s1:,.2f}", True),
+            ("Lower BB", f"{rs(lower_bb, 2)}", True),
+            ("Pivot S1", f"{rs(s1, 2)}", True),
             ("Trigger Time", _fmt_time(candle_time), True),
         ])
 
@@ -196,9 +197,9 @@ class DiscordNotifier:
             pnl = round(gross_pnl - total_charges, 2)
             pts_str = f"{pts:+.2f} pts"
             roi = (pnl / (entry_price * qty)) * 100
-            pnl_str = f"₹{pnl:+,.2f}"
+            pnl_str = f"{rs(pnl, 2, sign=True)}"
             pnl_display = (
-                f"**{pnl_str}** (Gross: ₹{gross_pnl:+,.2f})"
+                f"**{pnl_str}** (Gross: {rs(gross_pnl, 2, sign=True)})"
                 if charges
                 else f"**{pnl_str}**"
             )
@@ -208,16 +209,16 @@ class DiscordNotifier:
         title = "🚪 Position Closed"
         if pnl is not None:
             if pnl > 0:
-                title = f"🟢 Trade Closed: PROFIT ₹{pnl:+,.2f} ({roi_str})"
+                title = f"🟢 Trade Closed: PROFIT {rs(pnl, 2, sign=True)} ({roi_str})"
             else:
-                title = f"🔴 Trade Closed: LOSS ₹{pnl:+,.2f} ({roi_str})"
+                title = f"🔴 Trade Closed: LOSS {rs(pnl, 2, sign=True)} ({roi_str})"
 
         fields = [
             ("Contract", symbol, True),
             ("Exit Reason", reason, True),
             ("Net Trade P&L", pnl_display, True),
-            ("Entry Premium", f"₹{entry_price:,.2f}" if entry_price else "N/A", True),
-            ("Exit Premium", f"₹{exit_price:,.2f}", True),
+            ("Entry Premium", f"{rs(entry_price, 2)}" if entry_price else "N/A", True),
+            ("Exit Premium", f"{rs(exit_price, 2)}", True),
             ("Points Captured", pts_str, True),
             ("ROI on Margin", roi_str, True),
             ("Quantity", f"{qty} units", True),
@@ -227,14 +228,14 @@ class DiscordNotifier:
         if charges:
             total_chg = round(charges.get("total", 0.0), 2)
             fee_lines = (
-                f"• **Brokerage:** ₹{charges.get('brokerage', 0.0):,.2f}\n"
-                f"• **STT:** ₹{charges.get('stt', 0.0):,.2f}\n"
-                f"• **Exchange Txn Fee:** ₹{charges.get('exchange', 0.0):,.2f}\n"
-                f"• **SEBI Turnover Fee:** ₹{charges.get('sebi', 0.0):,.2f}\n"
-                f"• **Stamp Duty:** ₹{charges.get('stamp', 0.0):,.2f}\n"
-                f"• **GST (18%):** ₹{charges.get('gst', 0.0):,.2f}"
+                f"• **Brokerage:** {rs(charges.get('brokerage', 0.0), 2)}\n"
+                f"• **STT:** {rs(charges.get('stt', 0.0), 2)}\n"
+                f"• **Exchange Txn Fee:** {rs(charges.get('exchange', 0.0), 2)}\n"
+                f"• **SEBI Turnover Fee:** {rs(charges.get('sebi', 0.0), 2)}\n"
+                f"• **Stamp Duty:** {rs(charges.get('stamp', 0.0), 2)}\n"
+                f"• **GST (18%):** {rs(charges.get('gst', 0.0), 2)}"
             )
-            fields.append((f"Fee Structure (Total: ₹{total_chg:,.2f})", fee_lines, False))
+            fields.append((f"Fee Structure (Total: {rs(total_chg, 2)})", fee_lines, False))
 
         self._send(
             color=color,
@@ -245,7 +246,7 @@ class DiscordNotifier:
     def margin_insufficient(
         self,
         symbol: str,
-        option_type: str,
+        side: str,
         required_margin: float,
         available_balance: float,
         qty: int,
@@ -253,15 +254,16 @@ class DiscordNotifier:
         shortfall = max(0.0, required_margin - available_balance)
         self._send(
             color=_COLOR["error"],
-            title="❌ Order Aborted: Insufficient Margin",
+            title=f"❌ {side} Order NOT Sent: Insufficient Funds",
             fields=[
                 ("Contract", symbol, True),
-                ("Option Type", option_type, True),
+                ("Order", f"{side} (MARKET)", True),
                 ("Quantity", f"{qty} units", True),
-                ("Required Margin", f"₹{required_margin:,.2f}", True),
-                ("Available Cash", f"₹{available_balance:,.2f}", True),
-                ("Shortfall", f"₹{shortfall:,.2f}", True),
-                ("Action", "Deposit funds or adjust lot size in settings.yml", False),
+                ("Required Margin", f"{rs(required_margin, 2)}", True),
+                ("Available Cash", f"{rs(available_balance, 2)}", True),
+                ("Shortfall", f"{rs(shortfall, 2)}", True),
+                ("Action", "Order was not sent to the exchange. No retries: all orders are paused for the rest of today. "
+                           "Check the position in Kite and act manually.", False),
             ],
         )
 
@@ -280,13 +282,13 @@ class DiscordNotifier:
         s1: float | None = None,
     ) -> None:
         """Sends the 09:14 AM morning briefing embed right before market open."""
-        cash_str = f"₹{available_cash:,.2f}" if available_cash is not None else "N/A (Simulation)"
+        cash_str = f"{rs(available_cash, 2)}" if available_cash is not None else "N/A (Simulation)"
         pivots_str = (
-            f"**P:** ₹{pivot:,.2f}  |  **R1:** ₹{r1:,.2f}  |  **S1:** ₹{s1:,.2f}"
+            f"**P:** {rs(pivot, 2)}  |  **R1:** {rs(r1, 2)}  |  **S1:** {rs(s1, 2)}"
             if (pivot is not None and r1 is not None and s1 is not None)
             else "Awaiting market data"
         )
-        prev_close_str = f"₹{prev_close:,.2f}" if prev_close else "N/A"
+        prev_close_str = f"{rs(prev_close, 2)}" if prev_close else "N/A"
 
         fields = [
             ("Broker Auth", f"User: `{user_id}` (Token Valid ✅)", True),
@@ -423,7 +425,7 @@ class DiscordNotifier:
             ("Recommended Size", f"**{recommended_lots} lot(s)** ({recommended_lots * 65} units)", True),
             ("Action", f"**{action}**", True),
             ("Track Record", f"{total_trades} trades (Win Rate: {win_rate:.1f}%)", True),
-            ("Net Profit / Equity", f"₹{net_pnl:+,.2f} (Eq: ₹{current_equity:,.2f})", True),
+            ("Net Profit / Equity", f"{rs(net_pnl, 2, sign=True)} (Eq: {rs(current_equity, 2)})", True),
             ("Current Drawdown", f"{drawdown_pct:.1f}% from peak", True),
             ("Guidance", reason, False),
         ]
