@@ -66,6 +66,7 @@ def test_margin_insufficient_aborts_live_order():
             "cash": 5000.0,
         }
     }
+    mock_kite.order_margins.return_value = [{"total": 15925.0}]
 
     mock_notifier = MagicMock()
     mock_state_mgr = MagicMock()
@@ -98,7 +99,7 @@ def test_margin_insufficient_aborts_live_order():
     # Must dispatch margin alert
     mock_notifier.margin_insufficient.assert_called_once_with(
         symbol="NIFTY12NOV2624600CE",
-        option_type="CE",
+        side="BUY",
         required_margin=pytest.approx(15925.0),
         available_balance=5000.0,
         qty=65,
@@ -696,3 +697,42 @@ def test_repeated_exit_failures_dedupe_alerts_and_back_off():
     assert mock_kite.place_order.call_count == 3  # then backs off for 60s
     assert notifier.error.call_count == 2  # first failure + "check manually"
     assert order_mgr.open_symbol == "NIFTY26D2225950PE"
+
+
+def test_exit_without_funds_is_not_sent_alerts_once_and_never_retries():
+    # 2026-12-16: SELL needed ~3 lakh margin with ~1.9 lakh available; exchange rejected it 18 times.
+    mock_kite = MagicMock()
+    mock_kite.positions.return_value = {
+        "net": [{"tradingsymbol": "NIFTY26D2225950PE", "quantity": 65, "product": "NRML"}]
+    }
+    mock_kite.order_margins.return_value = [{"total": 300098.34}]
+    mock_kite.margins.return_value = {"available": {"live_balance": 190222.0}}
+    notifier = MagicMock()
+    order_mgr, _ = _live_order_mgr_holding_pe(mock_kite, notifier)
+
+    for _ in range(10):  # watchdog fires every 5s
+        order_mgr.handle_exit(reason="EOD 15:20 Watchdog Exit")
+
+    mock_kite.place_order.assert_not_called()
+    notifier.margin_insufficient.assert_called_once()
+    assert notifier.margin_insufficient.call_args.kwargs["side"] == "SELL"
+    notifier.error.assert_not_called()
+    assert mock_kite.order_margins.call_count == 1  # blocked for the day, no re-check
+
+
+def test_closing_sell_with_zero_margin_is_placed():
+    mock_kite = MagicMock()
+    mock_kite.positions.return_value = {
+        "net": [{"tradingsymbol": "NIFTY26D2225950PE", "quantity": 65, "product": "NRML"}]
+    }
+    mock_kite.order_margins.return_value = [{"total": 0.0}]  # Kite nets the held long
+    mock_kite.margins.return_value = {"available": {"live_balance": 1000.0}}
+    mock_kite.place_order.return_value = "SELL_1"
+    mock_kite.orders.return_value = [{"order_id": "SELL_1", "status": "COMPLETE", "average_price": 300.0}]
+    order_mgr, _ = _live_order_mgr_holding_pe(mock_kite)
+
+    order_mgr.handle_exit(reason="ST Flip Exit")
+
+    mock_kite.place_order.assert_called_once()
+    assert mock_kite.order_margins.call_args.args[0][0]["transaction_type"] == "SELL"
+    assert order_mgr.open_symbol is None

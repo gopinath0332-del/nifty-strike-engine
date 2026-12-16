@@ -98,6 +98,10 @@ An open position is closed immediately when either condition triggers (`src/sign
 - If `kite.positions()` fails, the exit is skipped and retried on the next watchdog tick.
 - If exit orders keep failing, Discord alerts on the 1st and 3rd failure only; after 3 failures the engine retries every 60s instead of every tick. Check the position manually when you see the second alert.
 
+**Funds check before every order (BUY and SELL):**
+- Before any order is sent to the exchange, the engine asks Kite `order_margins()` for that exact order. Kite nets existing positions, so closing a held long needs about ₹0 while a new or naked short needs full margin. If that call fails, entries fall back to premium × qty and exits to ₹0.
+- The required amount is compared with `margins()` available cash. If funds are short, the order is **not sent**, Discord gets one `❌ <BUY|SELL> Order NOT Sent: Insufficient Funds` alert, and **no further orders are placed for the rest of that day** (no retries). Check the position in Kite and act manually.
+
 ---
 
 ## 6. Position Sizing

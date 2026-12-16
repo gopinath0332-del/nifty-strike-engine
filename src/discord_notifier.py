@@ -246,7 +246,7 @@ class DiscordNotifier:
     def margin_insufficient(
         self,
         symbol: str,
-        option_type: str,
+        side: str,
         required_margin: float,
         available_balance: float,
         qty: int,
@@ -254,15 +254,16 @@ class DiscordNotifier:
         shortfall = max(0.0, required_margin - available_balance)
         self._send(
             color=_COLOR["error"],
-            title="❌ Order Aborted: Insufficient Margin",
+            title=f"❌ {side} Order NOT Sent: Insufficient Funds",
             fields=[
                 ("Contract", symbol, True),
-                ("Option Type", option_type, True),
+                ("Order", f"{side} (MARKET)", True),
                 ("Quantity", f"{qty} units", True),
                 ("Required Margin", f"{rs(required_margin, 2)}", True),
                 ("Available Cash", f"{rs(available_balance, 2)}", True),
                 ("Shortfall", f"{rs(shortfall, 2)}", True),
-                ("Action", "Deposit funds or adjust lot size in settings.yml", False),
+                ("Action", "Order was not sent to the exchange. No retries: all orders are paused for the rest of today. "
+                           "Check the position in Kite and act manually.", False),
             ],
         )
 
