@@ -20,6 +20,7 @@ Lifecycle:
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import tempfile
@@ -33,6 +34,8 @@ except Exception:
     import pytz
     IST = pytz.timezone("Asia/Kolkata")
 
+from src.underlyings import UNDERLYINGS
+
 if TYPE_CHECKING:
     from kiteconnect import KiteConnect
     from src.discord_notifier import DiscordNotifier
@@ -40,6 +43,9 @@ if TYPE_CHECKING:
     from src.signal_engine import SignalEngine
 
 logger = logging.getLogger(__name__)
+
+# shortcut: engine tags come from ids like strategy_4 -> "strategy4"; pass the portfolio's tags if ids change.
+_ENGINE_TAG = re.compile(r"^strategy\d+$")
 
 DEFAULT_STATE_FILE = "data/active_position.json"
 
@@ -109,6 +115,8 @@ class StateManager:
         qty: int,
         spot_price: float,
         product: str = "MIS",
+        strategy_id: str | None = None,
+        strategy_name: str | None = None,
     ) -> None:
         """
         Creates active position json file only when a position is placed.
@@ -125,6 +133,18 @@ class StateManager:
             "spot_price": float(spot_price),
             "product": str(product or "MIS").upper(),
         }
+        if strategy_id:
+            state["strategy_id"] = strategy_id
+        if strategy_name:
+            state["strategy_name"] = strategy_name
+        self.save_state(state)
+
+    def record_highest_price(self, highest_price: float) -> None:
+        """Save the open position's highest option price, so a restart keeps the trailing stop's ratchet."""
+        state = self.load_active_position()
+        if state is None:
+            return
+        state["highest_price"] = float(highest_price)
         self.save_state(state)
 
     def record_exit(self) -> None:
@@ -160,9 +180,18 @@ class StateManager:
         signal_engine: SignalEngine,
         live_mode: bool,
         notifier: DiscordNotifier | None = None,
+        adopt_orphans: bool = True,
+        check_broker_traded_today: bool = True,
+        exclude_symbols: frozenset[str] | set[str] = frozenset(),
+        order_tag: str | None = None,
     ) -> dict[str, Any]:
         """
         Reconciles in-memory state with disk and broker positions on startup.
+
+        ``exclude_symbols``: contracts other strategies own (from their state files);
+        never adopted here as orphans.
+        ``order_tag``: this strategy's Kite order tag. With no state file, today's
+        tagged orders rebuild its open position (and mark that it already traded).
         """
         today = datetime.now(tz=IST).date()
         today_str = today.isoformat()
@@ -174,8 +203,9 @@ class StateManager:
         if active_pos is not None:
             saved_date = active_pos.get("date", "")
 
-            # Stale position from a previous calendar day
-            if saved_date != today_str:
+            # Stale position from a previous calendar day. Live: NRML positions can survive the night
+            # (failed EOD sell, Pi down), so the broker check below decides instead of deleting blind.
+            if saved_date != today_str and not (live_mode and kite):
                 logger.warning(
                     "Found stale active position from %s on disk. Cleaning up for fresh day %s.",
                     saved_date, today_str,
@@ -190,15 +220,16 @@ class StateManager:
             opt_type = str(active_pos.get("option_type", "CE"))
             entry_price = float(active_pos.get("entry_price", 0.0))
             trade_id = str(active_pos.get("trade_id", f"REC_{today_str}_{opt_type}"))
-            qty = int(active_pos.get("qty", 65))
+            qty = int(active_pos.get("qty", order_manager._base_qty))
             product = str(active_pos.get("product") or "MIS").upper()
 
             if live_mode and kite:
-                broker_pos = self._find_broker_open_position(kite)
+                broker_pos = self._find_broker_open_position(kite, symbol=symbol)
                 if broker_pos:
                     # Verified open on Kite! Re-adopt it.
                     broker_sym = broker_pos["tradingsymbol"]
-                    broker_qty = int(broker_pos["quantity"])
+                    # Own qty only: the broker total includes other strategies holding the same contract.
+                    broker_qty = min(qty, int(broker_pos["quantity"]))
                     broker_product = str(broker_pos.get("product") or product).upper()
                     broker_fill = float(broker_pos.get("average_price") or broker_pos.get("buy_price") or entry_price)
 
@@ -218,11 +249,20 @@ class StateManager:
                         f"• Entry Price: ₹{broker_fill:.2f}\n"
                         f"• Status: Re-linked to active trailing stop & EOD exit."
                     )
+                    if saved_date != today_str:
+                        recovery_msg += f"\n• ⚠️ Held OVERNIGHT from {saved_date}: check it; it exits on the next signal or at EOD today."
                     logger.warning(recovery_msg)
                     if notifier:
                         notifier.info(recovery_msg)
 
                     return {"status": "recovered_live_position", "trade_today": 1, "symbol": broker_sym}
+                elif saved_date != today_str:
+                    # Yesterday's position is closed at the broker: a normal fresh day.
+                    logger.warning("Stale position %s from %s is closed on broker. Fresh day %s.", symbol, saved_date, today_str)
+                    self.record_exit()
+                    signal_engine.restore_state(position=None, trade_today=0, last_reset_date=today)
+                    order_manager.restore_state(symbol=None, entry_price=None, trade_id=None)
+                    return {"status": "fresh_day", "trade_today": 0, "open_position": None}
                 else:
                     # File exists but position was closed on broker while offline!
                     logger.warning("Position %s was closed on broker while offline. Removing json file.", symbol)
@@ -257,8 +297,38 @@ class StateManager:
         # Case 2: No active position file exists on disk
         # --------------------------------------------------------------
         if live_mode and kite:
+            tagged = self._tagged_net_positions(kite)
+
+            # State file lost: rebuild this strategy's own position from its tagged orders
+            for sym, t in tagged.get(order_tag or "", {}).items():
+                broker_pos = self._find_broker_open_position(kite, symbol=sym) if t["qty"] > 0 else None
+                if broker_pos:
+                    qty = min(t["qty"], int(broker_pos["quantity"]))
+                    opt_type = "CE" if sym.endswith("CE") else "PE"
+                    product = str(broker_pos.get("product") or "MIS").upper()
+                    trade_id = f"TAG_{order_tag}_{today_str}_{opt_type}"
+                    order_manager.restore_state(symbol=sym, entry_price=t["price"], trade_id=trade_id, qty=qty, product=product)
+                    signal_engine.restore_state(position=opt_type, trade_today=1, last_reset_date=today)
+                    self.record_entry(trade_id=trade_id, symbol=sym, option_type=opt_type, entry_price=t["price"],
+                                      entry_time=datetime.now(tz=IST), qty=qty, spot_price=0.0, product=product)
+                    msg = (
+                        f"🔄 **Position Rebuilt From Tagged Orders**\n"
+                        f"• Contract: `{sym}` ({opt_type}, {product}, qty={qty}, avg=₹{t['price']:.2f})\n"
+                        f"• Tag `{order_tag}`; state file was missing. Re-created {self.state_file}."
+                    )
+                    logger.warning(msg)
+                    if notifier:
+                        notifier.info(msg)
+                    return {"status": "recovered_from_tagged_orders", "trade_today": 1, "symbol": sym}
+
+            # Never adopt a contract another strategy's tagged orders still hold
+            exclude_symbols = set(exclude_symbols) | {
+                sym for tag, held in tagged.items() if tag != order_tag
+                for sym, t in held.items() if t["qty"] > 0
+            }
+
             # Check if broker has an open position (e.g. orphan position)
-            broker_pos = self._find_broker_open_position(kite)
+            broker_pos = self._find_broker_open_position(kite, exclude=exclude_symbols) if adopt_orphans else None
             if broker_pos:
                 broker_sym = broker_pos["tradingsymbol"]
                 broker_qty = int(broker_pos["quantity"])
@@ -300,7 +370,8 @@ class StateManager:
                 return {"status": "orphan_position_adopted", "trade_today": 1, "symbol": broker_sym}
 
             # No open position on broker: check if a trade completed earlier today
-            traded_today = self._has_broker_traded_today(kite)
+            traded_today = self._has_broker_traded_today(kite) if check_broker_traded_today else False
+            traded_today = traded_today or bool(tagged.get(order_tag or ""))
             trade_today_val = 1 if traded_today else 0
 
             signal_engine.restore_state(position=None, trade_today=trade_today_val, last_reset_date=today)
@@ -317,8 +388,10 @@ class StateManager:
     # Broker Inspection Helpers
     # ------------------------------------------------------------------
 
-    def _find_broker_open_position(self, kite: KiteConnect) -> dict[str, Any] | None:
-        """Inspects Kite net positions for an open NIFTY option."""
+    def _find_broker_open_position(
+        self, kite: KiteConnect, symbol: str | None = None, exclude: frozenset[str] | set[str] = frozenset()
+    ) -> dict[str, Any] | None:
+        """Inspects Kite net positions for an open option (NIFTY for blind scans, any supported underlying for a named symbol)."""
         try:
             positions_data = kite.positions()
             net_positions = positions_data.get("net", [])
@@ -326,12 +399,37 @@ class StateManager:
                 qty = int(pos.get("quantity", 0))
                 sym = str(pos.get("tradingsymbol", ""))
                 product = str(pos.get("product", ""))
-                if qty > 0 and sym.startswith("NIFTY") and (sym.endswith("CE") or sym.endswith("PE")):
+                # A named symbol (our own recorded position) may be any supported underlying; a blind scan stays NIFTY-only.
+                prefixes = tuple(UNDERLYINGS) if symbol else ("NIFTY",)
+                if qty > 0 and sym.startswith(prefixes) and (sym.endswith("CE") or sym.endswith("PE")):
+                    if (symbol and sym != symbol) or sym in exclude:
+                        continue
                     logger.info("Found open broker position: %s (qty=%d product=%s)", sym, qty, product)
                     return pos
         except Exception as exc:
             logger.error("Failed to query Kite positions: %s", exc)
         return None
+
+    def _tagged_net_positions(self, kite: KiteConnect) -> dict[str, dict[str, dict[str, float]]]:
+        """Today's filled orders by tag: ``{tag: {symbol: {"qty": bought - sold, "price": avg buy}}}``."""
+        out: dict[str, dict[str, dict[str, float]]] = {}
+        try:
+            orders = kite.orders() or []
+        except Exception as exc:
+            logger.error("Failed to read Kite order book for tagged recovery: %s", exc)
+            return out
+        for o in orders:
+            filled = int(o.get("filled_quantity") or 0)
+            # Kite may keep our tag in `tag` or only in the `tags` list (next to its own, e.g. "mktp").
+            tags = {t for t in [o.get("tag"), *(o.get("tags") or [])] if t and _ENGINE_TAG.match(str(t))}
+            for tag in tags if filled > 0 else ():
+                held = out.setdefault(tag, {}).setdefault(str(o.get("tradingsymbol")), {"qty": 0, "price": 0.0})
+                if str(o.get("transaction_type")).upper() == "BUY":
+                    held["qty"] += filled
+                    held["price"] = float(o.get("average_price") or held["price"])
+                else:
+                    held["qty"] -= filled
+        return out
 
     def _has_broker_traded_today(self, kite: KiteConnect) -> bool:
         """Checks if a NIFTY option trade was already executed and closed today on Kite."""

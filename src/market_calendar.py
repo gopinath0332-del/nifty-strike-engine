@@ -14,6 +14,7 @@ Provides:
 
 from __future__ import annotations
 
+import calendar
 import json
 import logging
 import os
@@ -369,3 +370,36 @@ def is_market_hours(
         return False
     t = dt.time()
     return time(9, 14) <= t <= time(15, 30)
+
+
+# ==============================================================================
+# NIFTY Expiry Calendar
+# ==============================================================================
+
+# NSE moved NIFTY weekly and monthly expiry from Thursday to Tuesday for
+# contracts expiring on or after 1 Sep 2025. This is an exchange rule, not a tunable.
+NIFTY_TUESDAY_EXPIRY_FROM = date(2025, 9, 1)
+_TUESDAY = 1
+_THURSDAY = 3
+
+
+def nifty_expiry_weekday(d: date) -> int:
+    """Return the scheduled NIFTY expiry weekday (Mon=0) in force on ``d``."""
+    return _TUESDAY if d >= NIFTY_TUESDAY_EXPIRY_FROM else _THURSDAY
+
+
+def shift_to_previous_trading_day(d: date) -> date:
+    """NSE rule: an expiry that falls on a holiday moves to the previous
+    trading day. Uses the built-in holiday list only (no network)."""
+    while not is_trading_day(d, auto_sync=False):
+        d -= timedelta(days=1)
+    return d
+
+
+def nifty_monthly_expiry(year: int, month: int) -> date:
+    """Return the NIFTY monthly expiry: the last Tuesday of the month (last
+    Thursday before Sep 2025), moved back if that day is a holiday."""
+    d = date(year, month, calendar.monthrange(year, month)[1])
+    while d.weekday() != nifty_expiry_weekday(d):
+        d -= timedelta(days=1)
+    return shift_to_previous_trading_day(d)

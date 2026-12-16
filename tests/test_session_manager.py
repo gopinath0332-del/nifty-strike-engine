@@ -113,9 +113,12 @@ def test_preseed_historical_candles_success(monkeypatch):
         state_manager=mock_state,
     )
 
-    # sm.__init__ calls preseed_historical_candles(count=250) and fetch_daily_pivots()
-    assert len(sm._candle_buffer) == 250
-    assert mock_kite.historical_data.call_count == 2
+    # sm.__init__ preseeds the effective warmup (max of global warmup_candles and any
+    # enabled strategy's params.warmup_candles) per unique timeframe, then fetch_daily_pivots()
+    expected = min(len(sample_records), sm._effective_warmup_candles(sm._s))
+    assert len(sm._candle_buffer) == expected
+    # NIFTY: 1 pivots call + 1 per timeframe; each other underlying (SENSEX, Strategy #7): the same
+    assert mock_kite.historical_data.call_count == (1 + len(sm._candle_builders)) + (len(sm._ul_pivots) + len(sm._ul_builders))
 
     # Check candle fields
     first_candle = sm._candle_buffer[0]
@@ -263,7 +266,11 @@ def test_session_watchdog_eod_exit_triggers(monkeypatch):
     sm._order_mgr._entry_price = 250.0
     sm._spot = 25300.0
 
-    fake_now = datetime(2026, 11, 19, 15, 20, 5, tzinfo=IST)
+    # Primary order manager belongs to the first portfolio slot, so the EOD
+    # cutoff comes from that strategy's config (not a hardcoded time).
+    eod_str = sm._slots[0].strategy.config.eod_exit_time if sm._slots else sm._s.eod_exit_time
+    eod_hh, eod_mm = map(int, eod_str.split(":"))
+    fake_now = datetime(2026, 11, 19, eod_hh, eod_mm, 5, tzinfo=IST)
     class MockDatetime(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -280,7 +287,7 @@ def test_session_watchdog_eod_exit_triggers(monkeypatch):
 
     sm._order_mgr.handle_exit.assert_called_once()
     call_kwargs = sm._order_mgr.handle_exit.call_args[1]
-    assert "EOD 15:20 Watchdog Exit" in call_kwargs["reason"]
+    assert f"EOD {eod_str} Watchdog Exit" in call_kwargs["reason"]
     assert call_kwargs["candle_time"] == fake_now
 
 
@@ -329,7 +336,7 @@ def test_startup_reconciliation_past_eod_auto_closes(monkeypatch):
     mock_notifier = MagicMock()
     mock_state = MagicMock()
 
-    def mock_rec(kite, order_manager, signal_engine, live_mode, notifier):
+    def mock_rec(kite, order_manager, signal_engine, live_mode, notifier, **kwargs):
         order_manager.restore_state(symbol="NIFTY26NOV25200CE", entry_price=260.0)
         signal_engine.restore_state(position="CE", trade_today=1)
         return {"status": "recovered_simulation_position"}
@@ -474,3 +481,137 @@ def test_signals_logger_not_propagating(tmp_path, monkeypatch):
 
 
 
+
+
+def test_all_strategies_disabled_places_no_orders(monkeypatch):
+    """Disabling every strategy is the off switch: no fallback engine may trade."""
+    from src.candle_builder import Candle
+
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    settings = _mock_settings()
+    for cfg in settings.portfolio_strategies:
+        cfg.enabled = False
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    notifier = MagicMock()
+
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=notifier,
+                        firestore=MagicMock(), state_manager=MagicMock())
+    assert sm._slots == [] and sm._order_mgr is None
+
+    # A breakout candle on a full buffer: the old fallback would have bought here.
+    tf = sm._primary_timeframe
+    for i in range(60):
+        sm._candle_buffers[tf].append({"open": 24000 + i, "high": 24010 + i, "low": 23990 + i,
+                                        "close": 24005 + i * 5, "volume": 0,
+                                        "timestamp": datetime(2026, 11, 26, 9, 15, tzinfo=IST), "date": date(2026, 11, 26)})
+    sm._process_closed_candle(Candle(timestamp=datetime(2026, 11, 26, 10, 0, tzinfo=IST), open=24400,
+                                     high=24600, low=24400, close=24600, volume=0), tf)
+
+    kite.place_order.assert_not_called()
+    notifier.error.assert_not_called()
+    sm._send_eod_summary(datetime(2026, 11, 26, 15, 30, tzinfo=IST))
+    assert "engine idle" in notifier.eod_summary.call_args.kwargs["trades_taken_str"]
+
+
+def test_lot_size_comes_from_settings_not_hardcoded_65(monkeypatch):
+    """When NSE changes the NIFTY lot size, trade.lot_size must drive sizing and lot counts."""
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    settings = _mock_settings()
+    settings.lot_size = 75
+    settings.sizing_mode = "DYNAMIC"
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+    om = sm._order_mgr
+    assert sm._sizer.units_per_lot == 75
+
+    # DYNAMIC sizing must order whole 75-unit lots (multiples of 65 would be rejected)
+    om._sizing_mode = "DYNAMIC"
+    om._resolve_compounding_capital = lambda: 1_00_000.0
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 26, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=100.0)
+    assert om._qty > 0 and om._qty % 75 == 0
+
+
+def test_strategies_share_one_instrument_download(monkeypatch):
+    """All strategies use one StrikeSelector, so the ~1 lakh-row NFO list is fetched once a day."""
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    kite.instruments.return_value = [{"name": "NIFTY", "instrument_type": "CE",
+                                      "tradingsymbol": "NIFTY01DEC2626000CE", "instrument_token": 111}]
+    sm = SessionManager(settings=_mock_settings(), kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+
+    assert len(sm._slots) > 1
+    nifty_slots = [slot for slot in sm._slots if slot.underlying == "NIFTY"]
+    assert len(nifty_slots) > 1
+    assert all(slot.order_manager._strike_selector is sm._strike_selector for slot in nifty_slots)
+    for slot in nifty_slots:
+        assert slot.order_manager._strike_selector.get_instrument("NIFTY01DEC2626000CE")["instrument_token"] == 111
+    kite.instruments.assert_called_once_with("NFO")
+
+
+def test_overnight_position_of_one_strategy_is_not_adopted_by_another(monkeypatch, tmp_path):
+    """Strategy 2 carried a NIFTY NRML position overnight: Strategy 1's orphan scan must leave it to Strategy 2."""
+    import json
+
+    settings = _mock_settings()
+    settings.live_order_placement = True
+    monkeypatch.chdir(tmp_path)  # state files are relative data/ paths: never touch the real ones
+    sym = "NIFTY26D2224600CE"
+    yday = (datetime.now(tz=IST).date() - timedelta(days=1)).isoformat()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "active_position_strategy_2.json").write_text(json.dumps(
+        {"date": yday, "trade_id": "T1", "symbol": sym, "option_type": "CE", "entry_price": 250.0,
+         "qty": 65, "product": "NRML"}))
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": sym, "product": "NRML", "quantity": 65, "average_price": 250.0}]}
+    kite.orders.return_value = []
+    today = datetime.now(tz=IST).date()
+    _mock_premarket_datetime(monkeypatch, datetime(today.year, today.month, today.day, 8, 55, tzinfo=IST))
+
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=MagicMock(), firestore=MagicMock())
+
+    owners = {slot.strategy.strategy_id: slot.order_manager.open_symbol for slot in sm._slots}
+    assert owners["strategy_2"] == sym
+    assert [sid for sid, s in owners.items() if s == sym] == ["strategy_2"]
+
+
+def test_restart_mid_candle_merges_preseeded_partial_bar(monkeypatch):
+    """Restart at 10:02: preseed holds a partial 10:00 bar, the live 10:00 bar only saw ticks after 10:02. One bar, not two."""
+    from src.candle_builder import Candle
+
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 2, 0, tzinfo=IST))
+    settings = _mock_settings()
+    for cfg in settings.portfolio_strategies:
+        cfg.enabled = False
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    sm = SessionManager(settings=settings, kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+    tf = sm._primary_timeframe
+    ts = datetime(2026, 11, 26, 10, 0, tzinfo=IST)
+    buf = sm._candle_buffers[tf]
+    buf.append({"open": 24000, "high": 24050, "low": 23980, "close": 24020, "volume": 0, "timestamp": ts, "date": ts.date()})
+
+    live = Candle(timestamp=ts, open=24020, high=24040, low=23950, close=24030, volume=0)
+    sm._process_closed_candle(live, tf)
+
+    assert len(buf) == 1
+    assert {k: buf[-1][k] for k in ("open", "high", "low", "close")} == {"open": 24000, "high": 24050, "low": 23950, "close": 24030}
+    assert live.open == 24000  # strategies (e.g. the green-candle check) see the merged bar
+
+
+def test_candle_buffers_hold_the_full_warmup(monkeypatch):
+    """A 300-bar cap made live EMA(200) differ from the backtest; buffers must keep every warmup candle."""
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    kite = MagicMock()
+    kite.historical_data.return_value = []
+    sm = SessionManager(settings=_mock_settings(), kite_client=kite, notifier=MagicMock(),
+                        firestore=MagicMock(), state_manager=MagicMock())
+    warmup = sm._effective_warmup_candles(sm._s)
+    assert warmup >= 500  # strategy_3's EMA(200)
+    assert all(b.maxlen >= warmup for b in [*sm._candle_buffers.values(), *sm._ul_buffers.values()])

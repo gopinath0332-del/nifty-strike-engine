@@ -1,4 +1,4 @@
-Based on a comprehensive review of the entire codebase ([`src/`](file:///d:/Workspace/nifty-strike-engine/src), [`scripts/`](file:///d:/Workspace/nifty-strike-engine/scripts), [`config/`](file:///d:/Workspace/nifty-strike-engine/config), and deployment setup), here is a prioritized roadmap of improvements categorized by impact:
+Based on a comprehensive review of the entire codebase ([`src/`](src), [`scripts/`](scripts), [`config/`](config), and deployment setup), here is a prioritized roadmap of improvements categorized by impact:
 
 ---
 
@@ -18,6 +18,11 @@ Based on a comprehensive review of the entire codebase ([`src/`](file:///d:/Work
 - **Improvement**:
   - Save active state to a local JSON file (`data/active_position.json`) on entry and remove it on exit.
   - On startup, reconcile with `kite.positions()["net"]` to re-adopt any open NFO intraday position.
+- **Status (done)**: per-strategy `data/active_position_<id>.json` plus broker reconciliation. Live safeguards:
+  - A state file from a previous day is checked against the broker before it is dropped, so an NRML position carried overnight is re-adopted (with a Discord alert) instead of forgotten.
+  - The state file also stores the option's highest price whenever a trailing stop steps up, so a restart keeps the ratcheted stop.
+  - After a restart mid-candle, the preseeded partial bar and the first live bar of the same slot are merged into one candle.
+  - An exit skips its SELL when Kite shows no open quantity for the contract (an earlier sell whose response was lost, or a manual close), so a retry never opens a short.
 
 #### C. Account Margin Pre-Check
 
@@ -30,7 +35,7 @@ Based on a comprehensive review of the entire codebase ([`src/`](file:///d:/Work
 
 #### A. NSE Official Trading Holidays Calendar ✅ [COMPLETED]
 
-- **Status**: Implemented via [`src/market_calendar.py`](file:///d:/Workspace/nifty-strike-engine/src/market_calendar.py).
+- **Status**: Implemented via [`src/market_calendar.py`](src/market_calendar.py).
 - **Features**:
   - Official NSE trading holiday calendars for 2024, 2025, 2026, and 2027 built-in.
   - Supports custom holiday overrides via `timing.custom_holidays` in `config/settings.yml`.
@@ -39,11 +44,11 @@ Based on a comprehensive review of the entire codebase ([`src/`](file:///d:/Work
   - Standby loop detects date roll-overs and alerts on holidays automatically.
   - EOD session summary alerts user if tomorrow is a market holiday.
   - Auto-login script (`scripts/auto_login.py`) skips headless browser authentication on market holidays unless `--force` is specified.
-  - CLI check tool [`scripts/check_market_holiday.py`](file:///d:/Workspace/nifty-strike-engine/scripts/check_market_holiday.py) provided to check dates, list yearly schedules, or dispatch test alerts.
+  - CLI check tool [`scripts/check_market_holiday.py`](scripts/check_market_holiday.py) provided to check dates, list yearly schedules, or dispatch test alerts.
 
 #### B. Asynchronous Discord Notifications
 
-- **Current Issue**: [`DiscordNotifier`](file:///d:/Workspace/nifty-strike-engine/src/discord_notifier.py) makes synchronous HTTP calls: `requests.post(..., timeout=8)`. If Discord's API has latency or network packet loss, this stalls the calling thread for up to 8 seconds.
+- **Current Issue**: [`DiscordNotifier`](src/discord_notifier.py) makes synchronous HTTP calls: `requests.post(..., timeout=8)`. If Discord's API has latency or network packet loss, this stalls the calling thread for up to 8 seconds.
 - **Improvement**: Offload webhook delivery to a background queue (`queue.Queue` with a daemon worker thread) so order fills and tick aggregation are never delayed by external HTTP calls.
 
 ---
@@ -75,7 +80,7 @@ Based on a comprehensive review of the entire codebase ([`src/`](file:///d:/Work
 #### C. MicroSD Card Log Rotation on the Pi
 
 - **Current Issue**: `logs/app.log` and `logs/signals.log` grow indefinitely over months.
-- **Improvement**: Ensure [`src/logger.py`](file:///d:/Workspace/nifty-strike-engine/src/logger.py) uses `logging.handlers.RotatingFileHandler` with `maxBytes=10*1024*1024` (10 MB) and `backupCount=5` to prevent filling up the Pi's storage.
+- **Improvement**: Ensure [`src/logger.py`](src/logger.py) uses `logging.handlers.RotatingFileHandler` with `maxBytes=10*1024*1024` (10 MB) and `backupCount=5` to prevent filling up the Pi's storage.
 
 ---
 

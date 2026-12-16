@@ -29,6 +29,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from config.settings import get_settings
+from src.formatting import inr, rs
 from src.indicators import rsi as compute_rsi
 from src.position_sizer import PositionSizer
 from src.strike_selector import select_strike
@@ -214,17 +215,17 @@ def run_range_breakout_backtest(
     print(f"Winning Trades       : {winning_trades} ({win_rate:.1f}%)")
     print(f"Losing Trades        : {losing_trades} ({100 - win_rate:.1f}%)")
     print(f"Profit Factor        : {profit_factor}")
-    print(f"Net P&L (1-Lot Gross): ₹{total_pnl:+,.2f}")
-    print(f"Avg Trade P&L        : ₹{avg_trade_pnl:+,.2f}")
-    print(f"Max Win (Single)     : ₹{max_win:+,.2f}")
-    print(f"Max Loss (Single)    : ₹{max_loss:+,.2f}")
-    print(f"Max Drawdown (Gross) : ₹{max_drawdown:,.2f}")
+    print(f"Net P&L (1-Lot Gross): {rs(total_pnl, 2, sign=True)}")
+    print(f"Avg Trade P&L        : {rs(avg_trade_pnl, 2, sign=True)}")
+    print(f"Max Win (Single)     : {rs(max_win, 2, sign=True)}")
+    print(f"Max Loss (Single)    : {rs(max_loss, 2, sign=True)}")
+    print(f"Max Drawdown (Gross) : {rs(max_drawdown, 2)}")
     print(f"Exit Reasons         : {exit_reasons}")
     print("=" * 70)
 
-    # Dynamic Position Sizing Simulation (same as run_backtest.py)
+    # Dynamic Position Sizing Simulation
     print("\n" + "=" * 70)
-    print(f"  CAPITAL-COMPOUNDING DYNAMIC LOT SIMULATION (Initial: ₹{initial_capital:,.0f}, Alloc: {alloc_pct*100:.0f}%)")
+    print(f"  CAPITAL-COMPOUNDING DYNAMIC LOT SIMULATION (Initial: {rs(initial_capital, 0)}, Alloc: {alloc_pct*100:.0f}%)")
     print("=" * 70)
     sizer = PositionSizer(
         initial_capital=initial_capital if compounding else cfg.sizing_initial_capital,
@@ -247,16 +248,16 @@ def run_range_breakout_backtest(
     else:
         sim_df, sz_metrics = sizer.simulate_backtest(trades_df)
 
-    print(f"Starting Capital         : ₹{sz_metrics['initial_capital']:,.2f}")
+    print(f"Starting Capital         : {rs(sz_metrics['initial_capital'], 2)}")
     if compounding:
-        print(f"Fixed 1-Lot Gross P&L    : ₹{sz_metrics['fixed_gross_pnl']:+,.2f} (Charges: -₹{sz_metrics['fixed_charges']:,.2f}, Slip: -₹{sz_metrics['fixed_slippage']:,.2f})")
-    print(f"Fixed 1-Lot Net P&L      : ₹{sz_metrics['fixed_net_pnl']:+,.2f} (Final Equity: ₹{sz_metrics['final_fixed_equity']:,.2f})")
+        print(f"Fixed 1-Lot Gross P&L    : {rs(sz_metrics['fixed_gross_pnl'], 2, sign=True)} (Charges: -₹{inr(sz_metrics['fixed_charges'], 2)}, Slip: -₹{inr(sz_metrics['fixed_slippage'], 2)})")
+    print(f"Fixed 1-Lot Net P&L      : {rs(sz_metrics['fixed_net_pnl'], 2, sign=True)} (Final Equity: {rs(sz_metrics['final_fixed_equity'], 2)})")
     if compounding:
-        print(f"Dynamic Gross P&L        : ₹{sz_metrics['dynamic_gross_pnl']:+,.2f} (Charges: -₹{sz_metrics['dynamic_charges']:,.2f}, Slip: -₹{sz_metrics['dynamic_slippage']:,.2f})")
-    print(f"Dynamic Scaled Net P&L   : ₹{sz_metrics['dynamic_net_pnl']:+,.2f} (Final Equity: ₹{sz_metrics['final_dynamic_equity']:,.2f})")
+        print(f"Dynamic Gross P&L        : {rs(sz_metrics['dynamic_gross_pnl'], 2, sign=True)} (Charges: -₹{inr(sz_metrics['dynamic_charges'], 2)}, Slip: -₹{inr(sz_metrics['dynamic_slippage'], 2)})")
+    print(f"Dynamic Scaled Net P&L   : {rs(sz_metrics['dynamic_net_pnl'], 2, sign=True)} (Final Equity: {rs(sz_metrics['final_dynamic_equity'], 2)})")
     print(f"Net Profit Uplift        : {sz_metrics['pnl_uplift_pct']:+.1f}%")
-    print(f"Fixed Max Drawdown (₹)   : ₹{sz_metrics['fixed_max_dd_inr']:,.2f}")
-    print(f"Dynamic Max Drawdown (₹) : ₹{sz_metrics['dynamic_max_dd_inr']:,.2f} ({sz_metrics['dynamic_max_dd_pct']:.2f}% of peak equity)")
+    print(f"Fixed Max Drawdown (₹)   : {rs(sz_metrics['fixed_max_dd_inr'], 2)}")
+    print(f"Dynamic Max Drawdown (₹) : {rs(sz_metrics['dynamic_max_dd_inr'], 2)} ({sz_metrics['dynamic_max_dd_pct']:.2f}% of peak equity)")
     print(f"Max Lots Reached         : {sz_metrics['max_lots_reached']} lot(s) ({sz_metrics['max_lots_reached'] * cfg.lot_size} units)")
     print("=" * 70)
 

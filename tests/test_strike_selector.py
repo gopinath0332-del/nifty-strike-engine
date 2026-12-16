@@ -19,6 +19,7 @@ import pytest
 from src.strike_selector import (
     StrikeSelector,
     get_expiry,
+    get_expiry_date,
     nearest_strike,
     select_strike,
 )
@@ -49,31 +50,41 @@ def test_nearest_strike(value: float, expected: int) -> None:
 # get_expiry() — expiry roll tests
 # ----------------------------------------------------------------------
 
-def test_get_expiry_on_a_monday() -> None:
-    fake_monday = datetime.date(2025, 5, 19)
-    with patch("datetime.date") as mock_date:
-        mock_date.today.return_value = fake_monday
-        mock_date.side_effect = lambda *args, **kw: datetime.date(*args, **kw)
-        expiry = get_expiry(roll_if_today=True)
-    assert expiry == "22MAY25"
+@pytest.mark.parametrize(
+    "as_of, roll, expected",
+    [
+        # Pre-Sep-2025: Thursday weekly expiry
+        (datetime.date(2025, 5, 19), True, "22MAY25"),   # Monday -> Thursday
+        (datetime.date(2025, 5, 22), True, "29MAY25"),   # Thursday expiry day rolls
+        (datetime.date(2025, 5, 22), False, "22MAY25"),  # ... unless roll disabled
+        # Cutover: last Thursday expiry 28 Aug 2025, first Tuesday expiry 2 Sep 2025
+        (datetime.date(2025, 8, 26), True, "28AUG25"),   # Tuesday before cutover -> Thursday
+        (datetime.date(2025, 8, 28), True, "02SEP25"),   # last Thursday expiry rolls to first Tuesday
+        (datetime.date(2025, 8, 29), True, "02SEP25"),
+        # Post-cutover: Tuesday weekly expiry
+        (datetime.date(2026, 12, 10), True, "15DEC26"),  # Thursday -> next Tuesday
+        (datetime.date(2026, 12, 14), True, "15DEC26"),  # Monday -> Tuesday
+        (datetime.date(2026, 12, 15), True, "22DEC26"),  # Tuesday expiry day rolls
+        (datetime.date(2026, 12, 15), False, "15DEC26"),
+    ],
+)
+def test_get_expiry(as_of: datetime.date, roll: bool, expected: str) -> None:
+    assert get_expiry(roll_if_today=roll, as_of=as_of) == expected
 
 
-def test_get_expiry_on_thursday_rolls_to_next_week() -> None:
-    fake_thursday = datetime.date(2025, 5, 22)
-    with patch("datetime.date") as mock_date:
-        mock_date.today.return_value = fake_thursday
-        mock_date.side_effect = lambda *args, **kw: datetime.date(*args, **kw)
-        expiry = get_expiry(roll_if_today=True)
-    assert expiry == "29MAY25"
+def test_get_expiry_defaults_to_today_in_ist() -> None:
+    fake_now = datetime.datetime(2026, 12, 14, 10, 0)
+    with patch("src.strike_selector.datetime.datetime") as mock_dt:
+        mock_dt.now.return_value = fake_now
+        assert get_expiry_date() == datetime.date(2026, 12, 15)
 
 
-def test_get_expiry_on_thursday_no_roll() -> None:
-    fake_thursday = datetime.date(2025, 5, 22)
-    with patch("datetime.date") as mock_date:
-        mock_date.today.return_value = fake_thursday
-        mock_date.side_effect = lambda *args, **kw: datetime.date(*args, **kw)
-        expiry = get_expiry(roll_if_today=False)
-    assert expiry == "22MAY25"
+def test_get_expiry_moves_to_previous_trading_day_on_holiday() -> None:
+    holiday = datetime.date(2026, 12, 15)  # a scheduled Tuesday expiry
+    with patch("src.market_calendar.is_market_holiday", side_effect=lambda d, **kw: d == holiday):
+        assert get_expiry_date(as_of=datetime.date(2026, 12, 11)) == datetime.date(2026, 12, 14)
+        # On the shifted expiry day itself, rolling moves to the next week
+        assert get_expiry_date(as_of=datetime.date(2026, 12, 14)) == datetime.date(2026, 12, 22)
 
 
 # ----------------------------------------------------------------------
@@ -226,12 +237,32 @@ def test_select_by_delta_ce_and_pe_with_mock_kite() -> None:
     assert pe_ltp > 0
 
 
-def test_select_by_delta_offline_fallback() -> None:
-    selector = StrikeSelector(kite=None)
-    sym_ce, prem_ce = selector.select_by_delta(25000.0, "CE", target_delta=0.65)
-    assert sym_ce.startswith("NIFTY") and sym_ce.endswith("CE")
-    assert prem_ce > 0
+def test_live_selector_never_invents_a_symbol() -> None:
+    """Without live quotes the offline symbol (e.g. NIFTY22DEC2626000CE) is not a real Kite contract: skip, don't order it."""
+    from src.strike_selector import StrikeSelectionError
 
-    sym_pe, prem_pe = selector.select_by_delta(25000.0, "PE", target_delta=0.65)
-    assert sym_pe.startswith("NIFTY") and sym_pe.endswith("PE")
-    assert prem_pe > 0
+    selector = StrikeSelector(kite=None)
+    for opt in ("CE", "PE"):
+        with pytest.raises(StrikeSelectionError):
+            selector.select_by_delta(25000.0, opt, target_delta=0.65)
+        with pytest.raises(StrikeSelectionError):
+            selector.select_by_premium(25000.0, opt)
+
+
+def test_offline_fallbacks_use_as_of_for_expiry() -> None:
+    """Backtests pass the candle date: symbols must carry that week's expiry, not today's."""
+    import datetime as _dt
+
+    from src.strike_selector import (
+        get_expiry,
+        select_strike_by_delta_fallback,
+        select_strike_fallback,
+    )
+
+    as_of = _dt.date(2020, 1, 2)  # Thursday-expiry era
+    expected = get_expiry(roll_if_today=True, as_of=as_of)
+    assert expected.endswith("20")
+
+    sym, _ = select_strike_by_delta_fallback(12200.0, "CE", target_delta=0.65, as_of=as_of)
+    assert sym.startswith(f"NIFTY{expected}")
+    assert select_strike_fallback(12200.0, "PE", as_of=as_of).startswith(f"NIFTY{expected}")

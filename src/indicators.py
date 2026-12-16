@@ -167,22 +167,41 @@ def bollinger_bands(
 def traditional_pivots(
     df: pd.DataFrame,
     daily_pivots: dict[str, float] | None = None,
+    cpr_narrow_threshold: float = 0.2,
 ) -> pd.DataFrame:
     """
-    Compute Traditional Daily Pivot Points and append columns:
-        pivot, r1, s1
+    Compute Traditional Daily Pivot Points and Central Pivot Range (CPR),
+    appending columns:
+        pivot, r1, s1, cpr_bc, cpr_tc, cpr_width_pct, cpr_is_narrow
 
-    If daily_pivots is provided (e.g. {"pivot": P, "r1": R1, "s1": S1}),
-    it uses those official values directly (matching TradingView exactly).
+    If daily_pivots is provided (e.g. {"pivot": P, "r1": R1, "s1": S1,
+    "prev_high": H, "prev_low": L}), it uses those official values directly
+    (matching TradingView exactly).
     Otherwise, falls back to computing from df grouped by 'date' shifted by 1.
 
     Requires df to have a ``date`` column (date portion of IST timestamp)
     for grouping when daily_pivots is None.
     """
     if daily_pivots is not None and "pivot" in daily_pivots:
-        df["pivot"] = float(daily_pivots.get("pivot", np.nan))
+        p = float(daily_pivots.get("pivot", np.nan))
+        df["pivot"] = p
         df["r1"]    = float(daily_pivots.get("r1", np.nan))
         df["s1"]    = float(daily_pivots.get("s1", np.nan))
+        if "prev_high" in daily_pivots and "prev_low" in daily_pivots and pd.notna(p) and p != 0:
+            ph = float(daily_pivots["prev_high"])
+            pl = float(daily_pivots["prev_low"])
+            bc = (ph + pl) / 2.0
+            tc = 2.0 * p - bc
+            width_pct = (abs(tc - bc) / p) * 100.0
+            df["cpr_bc"] = bc
+            df["cpr_tc"] = tc
+            df["cpr_width_pct"] = width_pct
+            df["cpr_is_narrow"] = bool(width_pct <= cpr_narrow_threshold)
+        else:
+            df["cpr_bc"] = np.nan
+            df["cpr_tc"] = np.nan
+            df["cpr_width_pct"] = np.nan
+            df["cpr_is_narrow"] = False
         return df
 
     if "date" not in df.columns:
@@ -198,11 +217,67 @@ def traditional_pivots(
     df = df.join(daily, on="date")
 
     p  = (df["prev_high"] + df["prev_low"] + df["prev_close"]) / 3
+    bc = (df["prev_high"] + df["prev_low"]) / 2
+    tc = 2 * p - bc
+    width_pct = ((tc - bc).abs() / p.replace(0, np.nan)) * 100.0
+
     df["pivot"] = p
     df["r1"]    = 2 * p - df["prev_low"]
     df["s1"]    = 2 * p - df["prev_high"]
+    df["cpr_bc"] = bc
+    df["cpr_tc"] = tc
+    df["cpr_width_pct"] = width_pct
+    df["cpr_is_narrow"] = width_pct <= cpr_narrow_threshold
 
     df.drop(columns=["prev_high", "prev_low", "prev_close"], inplace=True)
+    return df
+
+
+# ======================================================================
+# Williams %R
+# ======================================================================
+
+def williams_r(df: pd.DataFrame, length: int = 14) -> pd.DataFrame:
+    """
+    Append ``williams_r`` column.
+    Mirrors TradingView ``ta.wpr(length)``:
+        %R = (Highest High(n) - Close) / (Highest High(n) - Lowest Low(n)) * -100
+    Ranges from 0 (strongest/overbought) to -100 (weakest/oversold).
+    """
+    highest_high = df["high"].rolling(length).max()
+    lowest_low = df["low"].rolling(length).min()
+    denom = (highest_high - lowest_low).replace(0, np.nan)
+    df["williams_r"] = ((highest_high - df["close"]) / denom) * -100.0
+    return df
+
+
+# ======================================================================
+# EMA & CCI
+# ======================================================================
+
+def ema(df: pd.DataFrame, length: int = 200) -> pd.DataFrame:
+    """
+    Append ``ema`` column.
+    Mirrors TradingView ``ta.ema(close, length)``.
+    """
+    df["ema"] = df["close"].ewm(span=length, adjust=False, min_periods=length).mean()
+    return df
+
+
+def cci(df: pd.DataFrame, length: int = 20) -> pd.DataFrame:
+    """
+    Append ``cci`` column.
+    Mirrors TradingView ``ta.cci(hlc3, length)``:
+        CCI = (TP - SMA(TP, n)) / (0.015 * MeanDeviation(TP, n))
+    """
+    tp = (df["high"] + df["low"] + df["close"]) / 3.0
+    sma_tp = tp.rolling(length).mean()
+    mean_dev = tp.rolling(length).apply(
+        lambda x: np.mean(np.abs(x - np.mean(x))),
+        raw=True,
+    )
+    denom = (0.015 * mean_dev).replace(0, np.nan)
+    df["cci"] = (tp - sma_tp) / denom
     return df
 
 
@@ -218,12 +293,26 @@ def apply_all(
     rsi_length: int = 14,
     bb_length: int = 20,
     bb_mult: float = 2.0,
+    williams_r_length: int | None = None,
+    ema_length: int | None = None,
+    cci_length: int | None = None,
+    cpr_narrow_threshold: float = 0.2,
     daily_pivots: dict[str, float] | None = None,
 ) -> pd.DataFrame:
-    """Apply Supertrend, RSI, Bollinger Bands, and Pivot columns to df."""
+    """Apply Supertrend, RSI, Bollinger Bands, Pivots/CPR, and optional indicators to df."""
     df = supertrend(df, atr_period=st_atr_period, factor=st_factor, buffer_points=st_buffer_points)
     df = rsi(df, length=rsi_length)
     df = bollinger_bands(df, length=bb_length, mult=bb_mult)
-    df = traditional_pivots(df, daily_pivots=daily_pivots)
+    df = traditional_pivots(
+        df,
+        daily_pivots=daily_pivots,
+        cpr_narrow_threshold=cpr_narrow_threshold,
+    )
+    if williams_r_length is not None:
+        df = williams_r(df, length=williams_r_length)
+    if ema_length is not None:
+        df = ema(df, length=ema_length)
+    if cci_length is not None:
+        df = cci(df, length=cci_length)
     return df
 

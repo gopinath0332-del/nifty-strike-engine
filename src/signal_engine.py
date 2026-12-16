@@ -7,24 +7,28 @@ mirroring the NIFTY Options Buying Strategy v9 Pine Script logic exactly.
 State managed here
 ------------------
   position     : None | 'CE' | 'PE'   — currently held option type
-  trade_today  : int (0 or 1)         — single counter; resets daily
-                 Once a trade fires (CE or PE), no more entries that day.
+  trade_today  : int                  — filled entries today; resets daily
+                 No new entries once it reaches max_trades_per_day (1 = one trade a day).
 
 Entry conditions (CE — Call)
 -----------------------------
-  bull_trend  AND rsi > 70  AND close > R1  AND close > upper_bb
-  AND no open position  AND trade_today == 0  AND time < ENTRY_CUTOFF
+  bull_trend  AND rsi > RSI_OVERBOUGHT  AND close > R1  AND close > upper_bb
+  AND no open position  AND trade_today < max_trades_per_day  AND time < ENTRY_CUTOFF
 
 Entry conditions (PE — Put)
 -----------------------------
-  bear_trend  AND rsi < 30  AND close < S1  AND close < lower_bb
-  AND no open position  AND trade_today == 0  AND time < ENTRY_CUTOFF
+  bear_trend  AND rsi < RSI_OVERSOLD  AND close < S1  AND close < lower_bb
+  AND no open position  AND trade_today < max_trades_per_day  AND time < ENTRY_CUTOFF
 
 Exit conditions
 ---------------
   Supertrend flip  : CE held AND bear_trend  → "ST Flip Exit"
                      PE held AND bull_trend  → "ST Flip Exit"
   Hard EOD exit    : time >= EOD_EXIT_TIME AND open position → "EOD <HH:MM> Exit"
+
+RSI_OVERBOUGHT / RSI_OVERSOLD come from ``indicators.rsi.overbought`` /
+``indicators.rsi.oversold`` in config/settings.yml (per-strategy override via
+``params.rsi_overbought`` / ``params.rsi_oversold``).
 """
 
 from __future__ import annotations
@@ -88,6 +92,10 @@ class SignalEngine:
         No new entries at or after this time (default 14:45 IST).
     eod_exit     : datetime.time
         Force-close all positions at this time (production: timing.eod_exit_time).
+    rsi_overbought : float
+        CE entry requires RSI strictly above this level.
+    rsi_oversold   : float
+        PE entry requires RSI strictly below this level.
     """
 
     def __init__(
@@ -96,15 +104,26 @@ class SignalEngine:
         eod_exit: time = time(15, 0),
         state_manager: Any = None,
         skip_first_candle: bool = False,
+        rsi_overbought: float = 70.0,
+        rsi_oversold: float = 30.0,
+        max_trades_per_day: int = 1,
     ) -> None:
+        if not (0.0 <= rsi_oversold < rsi_overbought <= 100.0):
+            raise ValueError(
+                "RSI thresholds must satisfy 0 <= oversold < overbought <= 100, "
+                f"got oversold={rsi_oversold} overbought={rsi_overbought}"
+            )
         self.entry_cutoff = entry_cutoff
         self.eod_exit     = eod_exit
         self._state_manager = state_manager
         self.skip_first_candle = skip_first_candle
+        self.rsi_overbought = float(rsi_overbought)
+        self.rsi_oversold = float(rsi_oversold)
+        self.max_trades_per_day = max(1, int(max_trades_per_day))
 
         # Mutable state
         self._position: str | None = None   # None | 'CE' | 'PE'
-        self._trade_today: int     = 0      # 0 or 1
+        self._trade_today: int     = 0      # entries filled today (cap: max_trades_per_day)
         self._last_reset_date: date | None = None
 
     # ------------------------------------------------------------------
@@ -161,7 +180,7 @@ class SignalEngine:
     def on_entry_filled(self, option_type: str) -> None:
         """Call after a CE or PE buy order is confirmed filled."""
         self._position    = option_type.upper()
-        self._trade_today = 1
+        self._trade_today += 1
         logger.info("Position opened: %s  trade_today=%d", self._position, self._trade_today)
 
     def on_exit_filled(self) -> None:
@@ -211,7 +230,7 @@ class SignalEngine:
                 result.exit_ce    = True
             else:
                 result.exit_pe    = True
-            result.exit_reason = f"EOD {self.eod_exit:%H:%M} Exit"
+            result.exit_reason = f"EOD {self.eod_exit.strftime('%H:%M')} Exit"
             logger.info("EOD exit triggered at %s", candle_time)
             return result
 
@@ -246,7 +265,7 @@ class SignalEngine:
         entry_allowed = (
             candle_time < self.entry_cutoff
             and self._position is None
-            and self._trade_today == 0
+            and self._trade_today < self.max_trades_per_day
             and rsi_val is not None
             and r1 is not None
             and s1 is not None
@@ -256,7 +275,7 @@ class SignalEngine:
 
         if entry_allowed:
             # CE (Call) entry
-            if bull and rsi_val > 70 and close > r1 and close > upper_bb:
+            if bull and rsi_val > self.rsi_overbought and close > r1 and close > upper_bb:
                 result.ce_entry = True
                 logger.info(
                     "CE entry signal at %s | close=%.2f R1=%.2f upperBB=%.2f RSI=%.2f",
@@ -264,7 +283,7 @@ class SignalEngine:
                 )
 
             # PE (Put) entry — mutually exclusive (only one trade/day)
-            elif bear and rsi_val < 30 and close < s1 and close < lower_bb:
+            elif bear and rsi_val < self.rsi_oversold and close < s1 and close < lower_bb:
                 result.pe_entry = True
                 logger.info(
                     "PE entry signal at %s | close=%.2f S1=%.2f lowerBB=%.2f RSI=%.2f",

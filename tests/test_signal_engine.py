@@ -253,3 +253,59 @@ def test_skip_first_candle_filter() -> None:
     engine_no_skip = SignalEngine(skip_first_candle=False)
     result_no_skip = engine_no_skip.evaluate(candle_915, ind)
     assert result_no_skip.ce_entry is True
+
+
+# ----------------------------------------------------------------------
+# Configurable RSI thresholds
+# ----------------------------------------------------------------------
+
+_RSI_IND = {
+    "bull_trend": True,
+    "bear_trend": False,
+    "upper_bb": 24050.0,
+    "lower_bb": 23900.0,
+    "r1": 24020.0,
+    "s1": 23850.0,
+}
+
+
+def test_custom_rsi_overbought_threshold() -> None:
+    candle = make_candle(close=24100.0)
+    # RSI 66 is below the default 70 but above a custom 65
+    assert SignalEngine().evaluate(candle, {**_RSI_IND, "rsi": 66.0}).ce_entry is False
+    assert SignalEngine(rsi_overbought=65.0).evaluate(candle, {**_RSI_IND, "rsi": 66.0}).ce_entry is True
+    # Strictly greater-than: RSI equal to the threshold does not enter
+    assert SignalEngine(rsi_overbought=65.0).evaluate(candle, {**_RSI_IND, "rsi": 65.0}).ce_entry is False
+
+
+def test_custom_rsi_oversold_threshold() -> None:
+    candle = make_candle(close=23800.0)
+    ind = {**_RSI_IND, "bull_trend": False, "bear_trend": True, "rsi": 34.0}
+    assert SignalEngine().evaluate(candle, ind).pe_entry is False
+    assert SignalEngine(rsi_oversold=35.0).evaluate(candle, ind).pe_entry is True
+
+
+@pytest.mark.parametrize("ob, os_", [(30.0, 70.0), (50.0, 50.0), (101.0, 30.0), (70.0, -1.0)])
+def test_invalid_rsi_thresholds_rejected(ob: float, os_: float) -> None:
+    with pytest.raises(ValueError):
+        SignalEngine(rsi_overbought=ob, rsi_oversold=os_)
+
+
+def test_max_trades_per_day_caps_entries() -> None:
+    """The config value must do something: 1 blocks the second entry of the day, 2 allows it."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+    from src.candle_builder import Candle as _Candle
+    from src.signal_engine import SignalEngine as _Engine
+
+    ist = _tz(_td(hours=5, minutes=30))
+    breakout = {"bull_trend": True, "bear_trend": False, "rsi": 75.0, "r1": 24900.0, "s1": 24500.0,
+                "upper_bb": 24950.0, "lower_bb": 24400.0}
+    for cap, expect_second in ((1, False), (2, True)):
+        eng = _Engine(max_trades_per_day=cap)
+        c1 = _Candle(open=24950, high=25010, low=24940, close=25000, volume=0, timestamp=_dt(2026, 11, 26, 10, 0, tzinfo=ist))
+        assert eng.evaluate(c1, breakout).ce_entry
+        eng.on_entry_filled("CE")
+        eng.on_exit_filled()
+        c2 = _Candle(open=24950, high=25010, low=24940, close=25000, volume=0, timestamp=_dt(2026, 11, 26, 11, 0, tzinfo=ist))
+        assert eng.evaluate(c2, breakout).ce_entry is expect_second

@@ -31,6 +31,8 @@ indicators:
     buffer_points: 0.0 # Standard TradingView default (no offset)
   rsi:
     length: 14
+    overbought: 70.0 # CE entry requires RSI > overbought
+    oversold: 30.0 # PE entry requires RSI < oversold
   bollinger_bands:
     length: 20
     multiplier: 2.0
@@ -61,3 +63,209 @@ sizing:
   min_trades_per_scale: 40 # Minimum trade count on current tier before scaling up (Fixed-Ratio mode)
   step_down_dd_pct: 12.0 # Drawdown % from peak equity to trigger step-down (Fixed-Ratio mode)
 
+# Backtest Cost Assumptions (backtests only; live fills use real broker prices)
+backtest:
+  slippage_pct: 0.5 # Per-side slippage as % of option premium (0.5 = 0.5% on buy + 0.5% on sell)
+
+# Portfolio Configuration (Multi-Strategy Deployment — up to 7 strategies)
+portfolio:
+  name: "NIFTY_PORTFOLIO_V1"
+  strategies:
+    - id: "strategy_1"
+      name: "NIFTY_OPTIONS_BUY_V9"
+      label: "Strategy #1 — Base CE/PE Breakout"
+      description: "5m Supertrend + RSI + Bollinger Bands + Pivot R1/S1 breakout"
+      enabled: true # Set to false to disable this strategy in live & backtest
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+    - id: "strategy_2"
+      name: "WILLIAMS_R_CE_V1"
+      label: "Strategy #2 — Williams %R CE Breakout"
+      description: "3m CE-only Supertrend(10,3) + RSI + BB(15,3) + Pivot R1 + Williams %R(14) > -30 with -13% SL & 15%/10% TSL"
+      enabled: true
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:10"
+      skip_first_candle: true
+      params:
+        st_atr_period: 10
+        st_factor: 3.0
+        bb_length: 15
+        bb_mult: 3.0
+        williams_r_length: 14
+        williams_r_threshold: -30.0
+        initial_sl_pct: 0.13
+        tsl_trigger_pct: 0.15
+        tsl_move_pct: 0.10
+    - id: "strategy_3"
+      name: "ADVANCED_PE_V1"
+      label: "Strategy #3 — Advanced PE-Only"
+      description: "5m PE-only Supertrend(10,3) + EMA(200) + RSI(20) + CCI(20) + Williams %R(14) + Narrow CPR & S1 + BB(20,2); exit RSI > 45"
+      enabled: true
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        warmup_candles: 500 # EMA(200) needs a long window to match the backtest's full-history value
+        st_atr_period: 10
+        st_factor: 3.0
+        ema_length: 200
+        rsi_length: 20
+        rsi_entry_threshold: 30.0
+        rsi_exit_threshold: 45.0
+        cci_length: 20
+        cci_threshold: -200.0
+        williams_r_length: 14
+        williams_r_threshold: -85.0
+        cpr_narrow_threshold: 0.2
+        bb_length: 20
+        bb_mult: 2.0
+    - id: "strategy_4"
+      name: "MOMENTUM_BREAKOUT_CE_V1"
+      label: "Strategy #4 — Momentum Breakout CE"
+      description: "3m CE-only Supertrend(10,2.3) + RSI(14) > 70 + daily Pivot R1 + BB(15,3) breakout; exit on ST flip or EOD 15:10"
+      enabled: true
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:10"
+      skip_first_candle: false
+      params:
+        entry_start_time: "09:30" # first entry on the candle opening at this time (09:30-09:33)
+        st_atr_period: 10
+        st_factor: 2.3
+        rsi_length: 14
+        rsi_overbought: 70.0
+        bb_length: 15
+        bb_mult: 3.0
+    - id: "strategy_5"
+      name: "GAP_UP_CALL_V1"
+      label: "Strategy #5 — Gap Up Call"
+      description: "5m CE-only Supertrend(10,1.8) + RSI(20) > 68 + daily Pivot R1 + BB(20,3.3) breakout + green candle; exit on ST flip, -13% option SL or EOD 15:20"
+      enabled: true
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        entry_start_time: "09:15"
+        require_green_candle: true # entry also needs close > open
+        initial_sl_pct: 0.13 # option stop-loss 13% below entry
+        st_atr_period: 10
+        st_factor: 1.8
+        rsi_length: 20
+        rsi_overbought: 68.0
+        bb_length: 20
+        bb_mult: 3.3
+    - id: "strategy_6"
+      name: "OVERBOUGHT_ZONE_CE_V1"
+      label: "Strategy #6 — Overbought Zone"
+      description: "3m CE-only Supertrend(10,2) + RSI(14) > 78 + CCI(20) > 280 + Williams %R(14) > -15 + daily Pivot R1 + BB(20,3) breakout; exit on ST flip, -15% option SL or EOD 15:20"
+      # DISABLED (re-tested with Strategy #7, 2020-2026): adds only ~₹16k net (2.7% of portfolio profit) but deepens
+      # portfolio max drawdown 22.76% -> 30.42%, and 4 of 7 years lose money. Earlier test: 38.67% -> 44.95%.
+      # See docs/STRATEGY#6.md (Backtest C and the re-enabled comparison).
+      enabled: false
+      timeframe_minutes: 3
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.65
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        entry_start_time: "09:15"
+        initial_sl_pct: 0.15 # option stop-loss 15% below entry (no trailing)
+        st_atr_period: 10
+        st_factor: 2.0
+        rsi_length: 14
+        rsi_overbought: 78.0
+        cci_length: 20
+        cci_threshold: 280.0
+        williams_r_length: 14
+        williams_r_threshold: -15.0
+        bb_length: 20
+        bb_mult: 3.0
+    - id: "strategy_7"
+      name: "SENSEX_CE_V1"
+      label: "Strategy #7 — Sensex CE"
+      description: "5m CE-only on SENSEX (BFO): Supertrend(10,1.5) + RSI(14) > 70 + daily Pivot R1 + BB(20,2.5); delta 0.50 strike; exit on ST flip, -17% option SL (no trailing) or EOD 15:20"
+      # Trades SENSEX options on BFO (live Sensex support: src/underlyings.py). See docs/STRATEGY#7.md.
+      enabled: true
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.50 # backtest sweep 0.30-0.90: best net P&L per point of drawdown, see docs/STRATEGY#7.md
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        underlying: "SENSEX" # BSE index token 265, options on BFO, current-week contract
+        # target_premium: 500.0 # the earlier strike rule (nearest Rs500 LTP): set strike_selection_mode: "PREMIUM" to use it
+        lot_size: 20 # initial/fallback units per lot; each entry re-reads the live BFO lot size from Kite
+        roll_if_expiry_day: false # trade the current-week contract even on expiry day (no roll to next week)
+        entry_start_time: "09:15"
+        # cpr_wide_threshold: 0.35 # CPR-not-wide filter, DROPPED: it cut backtest P&L in every stop variant (docs/STRATEGY#7.md)
+        initial_sl_pct: 0.17 # option stop-loss 17% below entry
+        # no trailing stop: tested 15/10 and dropped, it cost ~Rs49k net (docs/STRATEGY#7.md)
+        st_atr_period: 10
+        st_factor: 1.5
+        rsi_length: 14
+        rsi_overbought: 70.0
+        bb_length: 20
+        bb_mult: 2.5
+
+    - id: "strategy_8"
+      name: "SENSEX_NARROW_CPR_CE_V1"
+      label: "Strategy #8 — Sensex Narrow-CPR CE"
+      description: "5m CE-only on SENSEX (BFO): Supertrend(10,1.5) + 68 < RSI(14) < 80 + Williams %R(14) > -10 + daily Pivot R1 + narrow CPR (<= 0.2%) + BB(20,2.5); delta 0.55 strike; exit on ST flip, -15% option SL (no trailing) or EOD 15:20"
+      # Same Sensex plumbing as strategy_7 (src/underlyings.py). See docs/STRATEGY#8.md.
+      enabled: true
+      timeframe_minutes: 5
+      max_trades_per_day: 1
+      lots: 1 # FIXED-mode lots for this strategy (raise per strategy as capital grows)
+      strike_selection_mode: "DELTA"
+      target_delta: 0.55 # sweep 0.30-0.90 x IV 11/14/18%: best worst-case net P&L per point of drawdown (docs/STRATEGY#8.md)
+      entry_cutoff_time: "14:45"
+      eod_exit_time: "15:20"
+      skip_first_candle: false
+      params:
+        underlying: "SENSEX"
+        # target_premium: 500.0 # the requested Rs500 rule: set strike_selection_mode: "PREMIUM" to use it (more P&L, ~2x the drawdown)
+        lot_size: 20 # initial/fallback units per lot; each entry re-reads the live BFO lot size from Kite
+        roll_if_expiry_day: false
+        entry_start_time: "09:15"
+        initial_sl_pct: 0.15 # option stop-loss 15% below entry; no trailing (15/10 steps cut net P&L at every delta)
+        st_atr_period: 10
+        st_factor: 1.5
+        rsi_length: 14
+        rsi_overbought: 68.0 # entry needs RSI > 68
+        rsi_max: 80.0 # ... and RSI < 80
+        williams_r_length: 14
+        williams_r_threshold: -10.0 # entry needs Williams %R > -10
+        cpr_narrow_threshold: 0.2 # entry needs previous-day CPR width <= 0.2% of pivot
+        bb_length: 20
+        bb_mult: 2.5

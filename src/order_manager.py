@@ -18,14 +18,16 @@ Order details
   Product  : MIS (intraday margin)
   Order type: MARKET
   Validity : DAY
-  Exchange : NFO (NSE Futures & Options)
+  Exchange : NFO (NSE F&O) for NIFTY, BFO (BSE F&O) for SENSEX (see src/underlyings.py)
   Qty      : as configured (default 65 units per lot)
 """
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
+import threading
 import time
 from datetime import datetime
 from typing import Any
@@ -38,6 +40,7 @@ except Exception:
     IST = pytz.timezone("Asia/Kolkata")
 
 from kiteconnect import KiteConnect
+from kiteconnect.exceptions import InputException
 
 from src.discord_notifier import DiscordNotifier
 from src.formatting import rs
@@ -45,9 +48,21 @@ from src.firestore_service import FirestoreService
 from src.greeks import calculate_greeks
 from src.position_sizer import PositionSizer
 from src.signal_engine import SignalEngine
-from src.strike_selector import StrikeSelector, select_strike
+from src.strike_selector import StrikeSelectionError, StrikeSelector, select_strike
+from src.underlyings import get_underlying
 
 logger = logging.getLogger(__name__)
+
+
+class OrderRejected(Exception):
+    """The broker rejected or cancelled an order, so nothing was filled."""
+
+
+def order_tag(strategy_id: str | None) -> str | None:
+    """Kite order tag for a strategy (Kite allows alphanumeric, max 20 chars): 'strategy_4' -> 'strategy4'."""
+    if not strategy_id:
+        return None
+    return re.sub(r"[^A-Za-z0-9]", "", strategy_id)[:20] or None
 
 
 class OrderManager:
@@ -76,26 +91,58 @@ class OrderManager:
         position_sizer: PositionSizer | None = None,
         use_broker_balance: bool = True,
         sizing_mode: str = "FIXED",
+        lots: int = 1,
         strike_selection_mode: str = "DELTA",
         target_delta: float = 0.65,
         product: str = KiteConnect.PRODUCT_MIS,
+        strategy_id: str | None = None,
+        strategy_label: str | None = None,
+        strategy_description: str | None = None,
+        timeframe_minutes: int | None = None,
+        portfolio_name: str | None = None,
+        broker_sync: bool = True,
+        strike_selector: StrikeSelector | None = None,
+        underlying: str = "NIFTY",
+        target_premium: float | None = None,
+        roll_if_expiry_day: bool = True,
     ) -> None:
+        self._ul = get_underlying(underlying)
+        # Only NIFTY keeps the configured lot size; other underlyings take it from the live instrument master.
+        self._lot_from_instrument = self._ul.name != "NIFTY"
+        self._ul_kwargs: dict[str, Any] = {"underlying": self._ul.name} if self._lot_from_instrument else {}
+        self._target_premium = target_premium
+        self._roll_if_expiry_day = roll_if_expiry_day
         self._kite   = kite
         self._engine = signal_engine
         self._notify = notifier
         self._base_qty = lot_size
-        self._qty    = lot_size
+        self._lots   = max(1, int(lots))
+        self._qty    = lot_size * self._lots
         self._live   = live_order_placement
+        self._strategy_id = strategy_id
         self._strategy_name = strategy_name
+        self._strategy_label = strategy_label or strategy_name
+        self._strategy_description = strategy_description or ""
+        self._timeframe_minutes = timeframe_minutes
+        self._portfolio_name = portfolio_name
         self._firestore = firestore_service
         self._state_manager = state_manager
-        self._sizer = position_sizer or PositionSizer(units_per_lot=65)
+        self._sizer = position_sizer or PositionSizer(units_per_lot=lot_size)
+        if self._lot_from_instrument:
+            self._sizer = copy.copy(self._sizer)  # lot size is rewritten per entry; never share it with NIFTY strategies
         self._use_broker_balance = use_broker_balance
         self._sizing_mode = sizing_mode.strip().upper()
         self._strike_selection_mode = strike_selection_mode.strip().upper()
         self._target_delta = float(target_delta)
         self._default_product = (product or KiteConnect.PRODUCT_MIS).strip().upper()
-        self._strike_selector = StrikeSelector(kite=kite)
+        # Shared across strategies by SessionManager so the NFO instrument list is downloaded once a day.
+        self._strike_selector = strike_selector or StrikeSelector(kite=kite, underlying=self._ul)
+        # Adopting "any open NIFTY option" is only safe with one strategy; with several it would grab a sibling's position.
+        self._broker_sync = broker_sync
+        # Zerodha positions carry no strategy; tagged orders let startup tell whose position is whose.
+        self.order_tag = order_tag(strategy_id)
+        # Candle, EOD-watchdog and option-tick threads can all exit; only one sell per position.
+        self._exit_lock = threading.Lock()
 
         # In-memory position tracking
         self._open_symbol: str | None   = None
@@ -161,11 +208,11 @@ class OrderManager:
 
     def _place(self, transaction_type: str, symbol: str, product: str, fallback_required: float = 0.0) -> str | None:
         """
-        Place a MARKET order on NFO only if the account can fund it.
+        Place a MARKET order on the underlying's option exchange (NFO / BFO) only if the account can fund it.
 
         Required margin comes from Kite's order_margins, which nets existing positions
         (closing a held long needs ~0, a naked short needs full margin). If funds are short,
-        sends ONE Discord alert and blocks every further order for the rest of the day.
+        sends ONE Discord alert and blocks this strategy's orders for the rest of the day.
         Returns the order id, or None when the order was not sent.
         """
         today = datetime.now(tz=IST).date()
@@ -173,7 +220,7 @@ class OrderManager:
             return None
         order = dict(
             variety=KiteConnect.VARIETY_REGULAR,
-            exchange=KiteConnect.EXCHANGE_NFO,
+            exchange=self._ul.exchange,
             tradingsymbol=symbol,
             transaction_type=transaction_type,
             quantity=self._qty,
@@ -194,37 +241,61 @@ class OrderManager:
                 "No further orders today.",
                 transaction_type, symbol, rs(required, 2), rs(available, 2),
             )
+            label = {"strategy_label": self._strategy_label} if self._strategy_id else {}
             self._notify.margin_insufficient(
                 symbol=symbol,
                 side=transaction_type,
                 required_margin=required,
                 available_balance=available,
                 qty=self._qty,
+                **label,
             )
             return None
 
-        return str(self._kite.place_order(**order, validity=KiteConnect.VALIDITY_DAY, market_protection=-1))
+        live = dict(order, validity=KiteConnect.VALIDITY_DAY, market_protection=-1, tag=self.order_tag)
+        try:
+            return str(self._kite.place_order(**live))
+        except InputException as exc:
+            # An order must never depend on a label. InputException = request refused, so no order exists yet.
+            if not live["tag"]:
+                raise
+            logger.warning("%s for %s rejected with tag %s (%s); retrying without tag.", transaction_type, symbol, live["tag"], exc)
+            return str(self._kite.place_order(**{**live, "tag": None}))
 
     def handle_ce_entry(self, spot: float, candle_time: datetime, indicators: dict) -> None:
         """Buy a CE (call) option based on configured strike selection mode (DELTA or PREMIUM)."""
-        symbol, ltp = self._strike_selector.select(
-            spot,
-            "CE",
-            mode=self._strike_selection_mode,
-            target_delta=self._target_delta,
-            now_dt=candle_time,
-        )
+        try:
+            symbol, ltp = self._strike_selector.select(
+                spot,
+                "CE",
+                mode=self._strike_selection_mode,
+                target_delta=self._target_delta,
+                now_dt=candle_time,
+                roll_if_today=self._roll_if_expiry_day,
+                target_premium=self._target_premium,
+            )
+        except StrikeSelectionError as exc:
+            logger.error("[%s] No CE entry: %s", self._strategy_id, exc)
+            self._notify.error(f"{self._strategy_label}: CE entry skipped, strike selection failed: {exc}")
+            return
         self._buy(symbol, "CE", spot, candle_time, indicators, estimated_ltp=ltp)
 
     def handle_pe_entry(self, spot: float, candle_time: datetime, indicators: dict) -> None:
         """Buy a PE (put) option based on configured strike selection mode (DELTA or PREMIUM)."""
-        symbol, ltp = self._strike_selector.select(
-            spot,
-            "PE",
-            mode=self._strike_selection_mode,
-            target_delta=self._target_delta,
-            now_dt=candle_time,
-        )
+        try:
+            symbol, ltp = self._strike_selector.select(
+                spot,
+                "PE",
+                mode=self._strike_selection_mode,
+                target_delta=self._target_delta,
+                now_dt=candle_time,
+                roll_if_today=self._roll_if_expiry_day,
+                target_premium=self._target_premium,
+            )
+        except StrikeSelectionError as exc:
+            logger.error("[%s] No PE entry: %s", self._strategy_id, exc)
+            self._notify.error(f"{self._strategy_label}: PE entry skipped, strike selection failed: {exc}")
+            return
         self._buy(symbol, "PE", spot, candle_time, indicators, estimated_ltp=ltp)
 
     def handle_exit(
@@ -233,11 +304,21 @@ class OrderManager:
         exit_price: float = 0.0,
         candle_time: datetime | None = None,
         spot: float | None = None,
-    ) -> None:
-        """Close the currently open option position."""
+    ) -> bool:
+        """Close the open position. Returns False if the sell failed and the position is still open."""
+        with self._exit_lock:
+            return self._exit_locked(reason, exit_price, candle_time, spot)
+
+    def _exit_locked(
+        self,
+        reason: str,
+        exit_price: float,
+        candle_time: datetime | None,
+        spot: float | None,
+    ) -> bool:
         if self._open_symbol is None:
-            logger.warning("handle_exit called but no open position tracked.")
-            return
+            logger.warning("handle_exit called but no open position tracked (already exited?).")
+            return True
 
         symbol = self._open_symbol
         now_ts = candle_time or datetime.now(tz=IST)
@@ -254,7 +335,7 @@ class OrderManager:
 
         if self._live:
             if time.monotonic() < self._next_exit_attempt:
-                return  # backing off after repeated exit failures
+                return False  # backing off after repeated exit failures
 
             # A SELL without a held long opens a naked short, so never sell unverified.
             broker_qty = 0
@@ -273,11 +354,16 @@ class OrderManager:
                         break
             except Exception as exc:
                 self._exit_failed(symbol, f"could not verify broker position, exit order not sent: {exc}")
-                return
+                return False
 
             if broker_qty <= 0:
+                # Already flat (earlier sell whose response was lost, or closed by hand): a SELL now would open a short.
                 logger.warning(
                     "%s is no longer held at the broker (closed outside the engine). Skipping exit order.", symbol
+                )
+                self._notify.error(
+                    f"{self._strategy_label}: exit SELL for {symbol} skipped, the broker shows no open quantity "
+                    f"(already sold or closed manually). Recorded as exited; please check the Kite order book."
                 )
                 reason = f"{reason} (closed at broker)"
                 opt_exit_price = self._manual_exit_fill_price(symbol)
@@ -287,7 +373,7 @@ class OrderManager:
                 try:
                     order_id = self._place(KiteConnect.TRANSACTION_TYPE_SELL, symbol, exit_product)
                     if order_id is None:
-                        return  # insufficient funds: alerted once, no retry
+                        return False  # insufficient funds: alerted once, no retry
                     exit_order_id = order_id
                     logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
                     fill = self._fetch_fill_price(order_id)
@@ -295,16 +381,17 @@ class OrderManager:
                         opt_exit_price = fill
                 except Exception as exc:
                     self._exit_failed(symbol, str(exc))
-                    return
+                    return False
         else:
             logger.info("[SIMULATION] Exit order skipped (LIVE_ORDER_PLACEMENT=false)")
 
         # If fill price wasn't immediately available, try fetching option LTP from Kite
         if opt_exit_price is None and self._kite:
             try:
-                ltp_resp = self._kite.ltp(f"NFO:{symbol}")
-                if f"NFO:{symbol}" in ltp_resp:
-                    last_price = float(ltp_resp[f"NFO:{symbol}"].get("last_price", 0.0))
+                ltp_key = f"{self._ul.exchange}:{symbol}"
+                ltp_resp = self._kite.ltp(ltp_key)
+                if ltp_key in ltp_resp:
+                    last_price = float(ltp_resp[ltp_key].get("last_price", 0.0))
                     if last_price > 0:
                         opt_exit_price = last_price
             except Exception:
@@ -349,6 +436,9 @@ class OrderManager:
             candle_time=now_ts,
             qty=self._qty,
             charges=charges,
+            strategy_id=self._strategy_id,
+            strategy_name=self._strategy_name,
+            strategy_label=self._strategy_label if self._strategy_id else None,
         )
 
         # Update Firestore
@@ -397,13 +487,17 @@ class OrderManager:
         self._open_product = self._default_product
         self._exit_failures = 0
         self._next_exit_attempt = 0.0
+        return True
 
     def _exit_failed(self, symbol: str, detail: str) -> None:
         """Log an exit failure; alert on the 1st and 3rd, then retry only every 60s."""
         self._exit_failures += 1
         logger.error("Exit attempt %d failed for %s: %s", self._exit_failures, symbol, detail)
         if self._exit_failures == 1:
-            self._notify.error(f"Exit order failed for {symbol}: {detail}")
+            self._notify.error(
+                f"Exit order failed for {symbol}: {detail}\n"
+                f"Position is STILL OPEN at the broker; the engine keeps managing it and will retry."
+            )
         elif self._exit_failures == 3:
             self._notify.error(
                 f"Exit for {symbol} failed 3 times; retrying every 60s. CHECK THE POSITION MANUALLY. Last error: {detail}"
@@ -444,7 +538,7 @@ class OrderManager:
                 params = [
                     {
                         "order_id": self._entry_order_id or "1",
-                        "exchange": KiteConnect.EXCHANGE_NFO,
+                        "exchange": self._ul.exchange,
                         "tradingsymbol": symbol,
                         "transaction_type": KiteConnect.TRANSACTION_TYPE_BUY,
                         "variety": KiteConnect.VARIETY_REGULAR,
@@ -455,7 +549,7 @@ class OrderManager:
                     },
                     {
                         "order_id": exit_order_id or "2",
-                        "exchange": KiteConnect.EXCHANGE_NFO,
+                        "exchange": self._ul.exchange,
                         "tradingsymbol": symbol,
                         "transaction_type": KiteConnect.TRANSACTION_TYPE_SELL,
                         "variety": KiteConnect.VARIETY_REGULAR,
@@ -513,9 +607,11 @@ class OrderManager:
             except Exception as exc:
                 logger.warning("Failed to fetch virtual contract note from Kite; falling back to local estimate: %s", exc)
 
+        rate = {"exchange_rate": self._ul.exchange_rate} if self._ul.exchange_rate else {}
         charges = PositionSizer.calculate_options_charges(
             buy_value=entry_price * self._qty,
             sell_value=exit_price * self._qty,
+            **rate,
         )
         charges["source"] = "estimated"
         return charges
@@ -568,13 +664,13 @@ class OrderManager:
         if self._use_broker_balance and self._live:
             broker_cash = self._sizer.fetch_broker_cash(self._kite)
 
-        current_lots = max(1, self._qty // 65)
+        current_lots = max(1, self._qty // self._base_qty)
         decision = self._sizer.evaluate(trades, current_lots=current_lots, broker_capital=broker_cash)
 
         logger.info(
-            "[SIZING ENGINE] %s | Current: %d lot(s) | Rec: %d lot(s) | PnL=₹%+,.2f | DD=%.1f%% | %s",
+            "[SIZING ENGINE] %s | Current: %d lot(s) | Rec: %d lot(s) | PnL=%s | DD=%.1f%% | %s",
             decision.headline, decision.current_lots, decision.recommended_lots,
-            decision.net_pnl, decision.drawdown_pct, decision.reason,
+            rs(decision.net_pnl, 2, sign=True), decision.drawdown_pct, decision.reason,
         )
 
         # 4. Trigger alert on Scale-Up, Step-Down, or every 10 trades milestone
@@ -609,7 +705,7 @@ class OrderManager:
         if self._use_broker_balance and self._live:
             broker_cash = self._sizer.fetch_broker_cash(self._kite)
 
-        current_lots = max(1, self._qty // 65)
+        current_lots = max(1, self._qty // self._base_qty)
         return self._sizer.evaluate(trades, current_lots=current_lots, broker_capital=broker_cash)
 
     # ------------------------------------------------------------------
@@ -633,7 +729,7 @@ class OrderManager:
             for pos in net_positions:
                 qty = int(pos.get("quantity", 0))
                 sym = str(pos.get("tradingsymbol", ""))
-                if qty > 0 and sym.startswith("NIFTY") and (sym.endswith("CE") or sym.endswith("PE")):
+                if qty > 0 and sym.startswith(self._ul.name) and (sym.endswith("CE") or sym.endswith("PE")):
                     opt_type = "CE" if sym.endswith("CE") else "PE"
                     broker_product = str(pos.get("product") or KiteConnect.PRODUCT_MIS).upper()
                     fill = float(pos.get("average_price") or pos.get("buy_price") or 0.0)
@@ -674,7 +770,7 @@ class OrderManager:
             for pos in net_positions:
                 sym = str(pos.get("tradingsymbol", ""))
                 buy_qty = int(pos.get("day_buy_quantity") or pos.get("buy_quantity") or 0)
-                if buy_qty > 0 and sym.startswith("NIFTY") and (sym.endswith("CE") or sym.endswith("PE")):
+                if buy_qty > 0 and sym.startswith(self._ul.name) and (sym.endswith("CE") or sym.endswith("PE")):
                     self._engine.restore_state(
                         position=None,
                         trade_today=1,
@@ -724,8 +820,18 @@ class OrderManager:
         )
 
         # Pre-entry broker sync (prevents duplicate orders if a manual trade exists)
-        if self._live and self._sync_existing_broker_trade(candle_time):
+        if self._live and self._broker_sync and self._sync_existing_broker_trade(candle_time):
             return
+
+        if self._lot_from_instrument:
+            inst = self._strike_selector.get_instrument(symbol)
+            live_lot = int(inst.get("lot_size") or 0) if inst else 0
+            if live_lot <= 0:
+                logger.error("[%s] %s has no lot size in the instrument master; entry skipped.", self._strategy_id, symbol)
+                self._notify.error(f"{self._strategy_label}: entry skipped, no lot size found for {symbol}")
+                return
+            self._base_qty = live_lot
+            self._sizer.units_per_lot = live_lot
 
         # Margin pre-check
         premium_estimate = estimated_ltp if (estimated_ltp and estimated_ltp > 0) else (spot * 0.01)
@@ -740,7 +846,7 @@ class OrderManager:
                 rs(capital, 2), self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
             )
         else:
-            self._qty = self._base_qty
+            self._qty = self._base_qty * self._lots
 
         fill_price: float | None = None
 
@@ -816,7 +922,9 @@ class OrderManager:
             logger.warning("Could not calculate Greeks for %s: %s", symbol, exc)
 
         # Unique Trade ID
-        trade_id = f"TRADE_{candle_time.astimezone(IST).strftime('%Y%m%d_%H%M%S')}_{option_type}"
+        ts_part = candle_time.astimezone(IST).strftime('%Y%m%d_%H%M%S')
+        id_prefix = f"TRADE_{self._strategy_id}" if self._strategy_id else "TRADE"
+        trade_id = f"{id_prefix}_{ts_part}_{option_type}"
         self._current_trade_id = trade_id
 
         # Persist open position to disk for crash recovery
@@ -831,6 +939,8 @@ class OrderManager:
                     qty=self._qty,
                     spot_price=spot,
                     product=self._default_product,
+                    strategy_id=self._strategy_id,
+                    strategy_name=self._strategy_name,
                 )
             except Exception as exc:
                 logger.warning("Failed to record entry in state manager: %s", exc)
@@ -856,6 +966,11 @@ class OrderManager:
                 indicators=indicators,
                 live_trade=self._live,
                 greeks=greeks_dict,
+                strategy_id=self._strategy_id,
+                strategy_label=self._strategy_label,
+                strategy_description=self._strategy_description,
+                timeframe_minutes=self._timeframe_minutes,
+                portfolio_name=self._portfolio_name,
             )
 
         iv_val = greeks.iv if greeks else None
@@ -869,6 +984,11 @@ class OrderManager:
                 iv=iv_val,
                 delta=delta_val,
                 expiry=expiry_display,
+                strategy_id=self._strategy_id,
+                strategy_name=self._strategy_name,
+                strategy_label=self._strategy_label if self._strategy_id else None,
+                timeframe_minutes=self._timeframe_minutes,
+                **self._ul_kwargs,
             )
         else:
             self._notify.pe_entry(
@@ -878,13 +998,19 @@ class OrderManager:
                 iv=iv_val,
                 delta=delta_val,
                 expiry=expiry_display,
+                strategy_id=self._strategy_id,
+                strategy_name=self._strategy_name,
+                strategy_label=self._strategy_label if self._strategy_id else None,
+                timeframe_minutes=self._timeframe_minutes,
+                **self._ul_kwargs,
             )
 
     def _fetch_fill_price(self, order_id: str, retries: int = 3, delay_s: float = 0.3) -> float | None:
         """
         Fetch average fill price from Kite order book with brief retries
         so market fills have time to settle in Kite's order API.
-        Returns None if unavailable (graceful degradation).
+        Returns None if no price yet (graceful degradation).
+        Raises OrderRejected if the broker rejected or cancelled the order.
         """
         for attempt in range(retries):
             try:
@@ -896,7 +1022,9 @@ class OrderManager:
                             return avg
                         status = str(o.get("status") or "").upper()
                         if status in ("REJECTED", "CANCELLED"):
-                            return None
+                            raise OrderRejected(f"order {order_id} {status}: {o.get('status_message') or 'no reason given'}")
+            except OrderRejected:
+                raise
             except Exception as exc:
                 logger.warning("Could not fetch fill price (attempt %d): %s", attempt + 1, exc)
                 return None

@@ -33,6 +33,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.formatting import rs
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_LIVE_TRADES_CSV = os.path.join(
@@ -59,10 +61,6 @@ class SizingDecision:
     pnl_progress_pct: float
     headline: str
     reason: str
-
-    @property
-    def recommended_units(self) -> int:
-        return self.recommended_lots * 65
 
 
 class PositionSizer:
@@ -420,6 +418,7 @@ class PositionSizer:
         alloc_pct: float = 0.35,
         max_lots: int = 10,
         slippage_pts: float = 1.0,
+        slippage_pct: float = 0.0,
         include_charges: bool = True,
         brokerage_per_order: float = 20.0,
     ) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -498,6 +497,8 @@ class PositionSizer:
             else:
                 action_taken = "MAINTAIN"
 
+            eff_slip_pts = (entry_prem + exit_prem) * slippage_pct if slippage_pct > 0 else slippage_pts
+
             # Fixed 1-lot gross, charges, slippage, net
             f_gross = round(opt_pts * self.units_per_lot, 2)
             f_chg = round(
@@ -508,7 +509,7 @@ class PositionSizer:
                 )["total"],
                 2,
             ) if include_charges else 0.0
-            f_slip = round(slippage_pts * self.units_per_lot, 2)
+            f_slip = round(eff_slip_pts * self.units_per_lot, 2)
             f_net = round(f_gross - f_chg - f_slip, 2)
 
             # Dynamic lots gross, charges, slippage, net
@@ -521,7 +522,7 @@ class PositionSizer:
                 )["total"],
                 2,
             ) if include_charges else 0.0
-            d_slip = round(slippage_pts * qty, 2)
+            d_slip = round(eff_slip_pts * qty, 2)
             d_net = round(d_gross - d_chg - d_slip, 2)
 
             cap_before_list.append(round(running_equity, 2))

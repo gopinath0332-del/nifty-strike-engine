@@ -1,10 +1,17 @@
-"""Indian number formatting (lakh / crore grouping) for user-facing output."""
+"""
+src/formatting.py
+=================
+Indian number formatting (lakh / crore grouping) for every user-facing amount:
+``inr(2398494) -> "23,98,494"``, ``rs(-52302) -> "-₹52,302"``.
+
+Never use Python's ``:,`` format spec for money here: it gives US grouping.
+"""
 
 from __future__ import annotations
 
 
 def inr(value: float, decimals: int = 0, sign: bool = False) -> str:
-    """12345678.9 -> '1,23,45,678.90' (with decimals=2)."""
+    """Group digits the Indian way: last 3, then every 2. ``sign`` adds '+' to positives."""
     text = f"{abs(float(value)):.{decimals}f}"
     int_part, _, frac = text.partition(".")
     if len(int_part) > 3:
@@ -22,6 +29,6 @@ def inr(value: float, decimals: int = 0, sign: bool = False) -> str:
 
 
 def rs(value: float, decimals: int = 0, sign: bool = False) -> str:
-    """Rupee amount with the sign before the symbol: -52302 -> '-₹52,302'."""
+    """Rupee amount with the sign before the symbol: ``-₹52,302``, ``+₹1,250``."""
     body = inr(value, decimals, sign)
     return body[0] + "₹" + body[1:] if body[:1] in "+-" else "₹" + body

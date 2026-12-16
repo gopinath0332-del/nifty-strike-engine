@@ -1,4 +1,4 @@
-# NIFTY Options Buying Strategy (`NIFTY_OPTIONS_BUY_V9`)
+# NIFTY Options Buying Strategy#1 (`NIFTY_OPTIONS_BUY_V9`)
 
 This document describes the complete trading rules, strike selection logic, risk/exit controls, position sizing, and backtest rationale implemented in **Nifty Strike Engine**.
 
@@ -61,6 +61,8 @@ AND close < S1
 AND close < lower_bb
 ```
 
+The RSI levels (`70` / `30`) are set by `indicators.rsi.overbought` / `indicators.rsi.oversold` in `config/settings.yml`. Override them for this strategy with `params.rsi_overbought` / `params.rsi_oversold`.
+
 ---
 
 ## 4. Strike Selection (`|Delta| ≈ 0.65`)
@@ -78,7 +80,7 @@ strike_selection:
 2. **Candidate Scan:** Filters CE (or PE) strikes within `±1500` points of current NIFTY spot and fetches live LTPs in a single batch call.
 3. **Implied Volatility & Delta:** For each strike with `LTP > 0`, solves Black-Scholes IV (Newton-Raphson with bisection fallback, `r = 6.5%`) and computes option Delta (`calculate_greeks`).
 4. **Closest-Match Selection:** Picks the strike whose `|Delta|` is closest to `target_delta` (`0.65`). Since NIFTY strikes are spaced every `50` points, an exact `0.650` match is never required—the engine always picks the nearest available strike (e.g., `0.63` or `0.67`).
-5. **Offline / API Fallback:** If Kite instruments or live LTP quotes are unavailable, `select_strike_by_delta_fallback` analytically selects the nearest `50`-point strike using Black-Scholes (`IV = 14%`, `DTE = 4 days`) so execution never stalls.
+5. **No live quotes:** If Kite instruments or live LTP quotes are unavailable, the entry is skipped with a Discord error (`StrikeSelectionError`). The offline `select_strike_by_delta_fallback` (Black-Scholes, `IV = 14%`, `DTE = 4 days`) is used by backtests only: its symbol names are not real Kite tradingsymbols, so live orders for them would be rejected.
 
 ---
 
@@ -126,3 +128,16 @@ Backtested on **NIFTY 50 5-minute candles** (`2026-01-02` to `2026-11-06`, **133
 
 - **Consistency over 1% Spot:** A fixed 1% premium target (`~₹240`) buys inconsistent deltas across the week (`0.55` to `0.90+`), resulting in the lowest Profit Factor (`1.72`) and negative CE P&L (`-₹3,228`) at 14% IV.
 - **Why `0.65` for Fixed Lot:** Delivers `+₹10,970` higher net profit than the legacy 1% rule (`+₹1,50,531` vs `+₹1,39,561`) with lower max drawdown (`₹18,411` vs `₹18,925`), higher Profit Factor (`1.89` vs `1.72`), positive CE performance, and ~12% lower capital outlay per lot (`~₹13,657` vs `~₹15,574`).
+
+---
+
+## 8. Multi-Strategy Portfolio Architecture
+
+The engine supports deploying multiple independent NIFTY options strategies (up to 7) as a single unified portfolio (`portfolio` section in `config/settings.yml`):
+
+- **Strategy #1 (`strategy_1`):** Base CE/PE Breakout (`NIFTY_OPTIONS_BUY_V9`, 5m).
+- **Enable / Disable Toggle:** Each strategy has `enabled: true/false` in `config/settings.yml` to control both live execution and portfolio backtesting.
+- **Multi-Timeframe & Independent Concurrency:** `SessionManager` maintains a separate `CandleBuilder` and rolling buffer per unique `timeframe_minutes`. Each enabled strategy manages its own `SignalEngine`, `OrderManager`, and `data/active_position_<strategy_id>.json` state file, allowing simultaneous positions across strategies.
+- **Shared Capital Pool:** All strategies draw from a single shared `PositionSizer` (`sizing.initial_capital`).
+- **Discord & Firestore:** Discord embeds include the strategy label, ID, and timeframe; Firestore `record_entry()` persists `strategy_id`, `strategy_name`, and `strategy_details` on every opened trade.
+- **Portfolio Backtest:** Run `python scripts/run_portfolio_backtest.py` to backtest all enabled strategies together against the shared capital pool.

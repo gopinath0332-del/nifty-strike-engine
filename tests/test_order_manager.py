@@ -310,6 +310,7 @@ def test_live_orders_pass_market_protection():
     )
     assert mock_kite.place_order.call_args_list[0].kwargs["market_protection"] == -1
 
+    mock_kite.positions.return_value = _held("NIFTY26D0125900CE")
     order_mgr.handle_exit(reason="ST Flip Exit", candle_time=now, spot=25900.0)
     assert mock_kite.place_order.call_args_list[1].kwargs["market_protection"] == -1
 
@@ -449,6 +450,7 @@ def test_configured_nrml_product_used_for_entry_state_and_reset():
     assert mock_state.record_entry.call_args.kwargs["product"] == "NRML"
     assert order_mgr.open_product == "NRML"
 
+    mock_kite.positions.return_value = _held("NIFTY26NOV25000CE", product="NRML")
     order_mgr.handle_exit(
         reason="EOD 15:20 Exit",
         candle_time=datetime(2026, 11, 25, 15, 25, tzinfo=IST),
@@ -612,6 +614,166 @@ def test_order_manager_fetches_charges_from_kite_virtual_contract_note():
 
 
 
+
+
+def test_multi_strategy_buy_ignores_sibling_broker_position():
+    """With several strategies, an open position owned by another strategy must not be adopted."""
+    kite = MagicMock()
+    kite.positions.return_value = {"net": [{"tradingsymbol": "NIFTY12NOV2624500CE", "product": "NRML",
+                                            "quantity": 65, "average_price": 300.0, "day_buy_quantity": 65}]}
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.return_value = "ORDER_S4"
+    kite.orders.return_value = [{"order_id": "ORDER_S4", "average_price": 245.0}]
+    engine = SignalEngine()
+    om = OrderManager(kite=kite, signal_engine=engine, notifier=MagicMock(), lot_size=65,
+                      live_order_placement=True, state_manager=MagicMock(), broker_sync=False)
+
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+
+    kite.place_order.assert_called_once()
+    assert om.open_symbol == "NIFTY12NOV2624600CE" and om.entry_price == 245.0
+
+
+def test_buy_and_sell_orders_carry_strategy_tag():
+    kite = MagicMock()
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.side_effect = ["BUY_1", "SELL_1"]
+    kite.orders.return_value = [{"order_id": "BUY_1", "average_price": 245.0}, {"order_id": "SELL_1", "average_price": 260.0}]
+    kite.positions.return_value = {"net": []}
+    om = OrderManager(kite=kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=65,
+                      live_order_placement=True, state_manager=MagicMock(), strategy_id="strategy_4", broker_sync=False)
+
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+    kite.positions.return_value = _held("NIFTY12NOV2624600CE")
+    om.handle_exit(reason="ST Flip Exit")
+
+    assert [c.kwargs["tag"] for c in kite.place_order.call_args_list] == ["strategy4", "strategy4"]
+
+
+def _held(symbol: str, qty: int = 65, product: str = "") -> dict:
+    """Kite positions reply once our buy filled: the broker holds the contract."""
+    return {"net": [{"tradingsymbol": symbol, "quantity": qty, "product": product}]}
+
+
+def _tagged_live_om(place_order_effects):
+    kite = MagicMock()
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.side_effect = place_order_effects
+    kite.orders.return_value = [{"order_id": "BUY_1", "average_price": 245.0}, {"order_id": "SELL_2", "average_price": 260.0}]
+    kite.positions.return_value = {"net": []}
+    om = OrderManager(kite=kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=65,
+                      live_order_placement=True, state_manager=MagicMock(), strategy_id="strategy_4", broker_sync=False)
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+    kite.positions.return_value = _held("NIFTY12NOV2624600CE")
+    return kite, om
+
+
+def test_exit_rejected_for_tag_is_retried_without_tag():
+    from kiteconnect.exceptions import InputException
+
+    kite, om = _tagged_live_om(["BUY_1", InputException("Invalid `tag`"), "SELL_2"])
+    om.handle_exit(reason="ST Flip Exit")
+
+    assert [c.kwargs["tag"] for c in kite.place_order.call_args_list] == ["strategy4", "strategy4", None]
+    assert om.open_symbol is None
+
+
+def test_exit_network_error_is_not_retried_untagged():
+    """A timeout may still have placed the sell, so retrying could sell twice."""
+    from kiteconnect.exceptions import NetworkException
+
+    kite, om = _tagged_live_om(["BUY_1", NetworkException("timeout")])
+    om.handle_exit(reason="ST Flip Exit")
+
+    assert kite.place_order.call_count == 2
+    assert om.open_symbol == "NIFTY12NOV2624600CE"
+
+
+def test_rejected_buy_records_no_position():
+    """A rejected buy must not create a position, or the exit would sell an option we never bought."""
+    kite = MagicMock()
+    kite.margins.return_value = {"available": {"live_balance": 50000.0}}
+    kite.place_order.return_value = "BUY_1"
+    kite.orders.return_value = [{"order_id": "BUY_1", "status": "REJECTED", "average_price": 0,
+                                 "status_message": "Quantity exceeds freeze limit"}]
+    engine, state, notify = SignalEngine(), MagicMock(), MagicMock()
+    om = OrderManager(kite=kite, signal_engine=engine, notifier=notify, lot_size=65,
+                      live_order_placement=True, state_manager=state, broker_sync=False)
+
+    om._buy(symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+            candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST), indicators={}, estimated_ltp=245.0)
+
+    assert om.open_symbol is None and engine.position is None
+    state.record_entry.assert_not_called()
+    assert "freeze limit" in notify.error.call_args.args[0]
+
+
+def test_rejected_sell_keeps_position_open():
+    kite, om = _tagged_live_om(["BUY_1", "SELL_2"])
+    kite.orders.return_value = [{"order_id": "SELL_2", "status": "REJECTED", "status_message": "Price band"}]
+
+    assert om.handle_exit(reason="ST Flip Exit") is False
+
+    assert om.open_symbol == "NIFTY12NOV2624600CE"
+    assert om._engine.position == "CE"
+    assert "STILL OPEN" in om._notify.error.call_args.args[0]
+
+
+def test_two_threads_exiting_together_send_one_sell():
+    """Candle, EOD watchdog and stop-loss threads may all exit at once: only one SELL may reach Kite."""
+    import threading
+    import time as _t
+
+    kite, om = _tagged_live_om(["BUY_1"])
+    sells = []
+
+    def slow_sell(**kw):
+        sells.append(kw["transaction_type"])
+        _t.sleep(0.2)  # network latency: the window the race needs
+        return "SELL_2"
+
+    kite.place_order.side_effect = slow_sell
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(om.handle_exit(reason=r))) for r in ("ST Flip Exit", "EOD 15:10 Watchdog Exit")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sells == ["SELL"]
+    assert results == [True, True] and om.open_symbol is None
+
+
+def test_exit_skips_sell_when_broker_already_flat():
+    """An earlier SELL whose response was lost (or a manual close) left nothing to sell: selling again opens a short."""
+    kite, om = _tagged_live_om(["BUY_1", "SELL_2"])
+    kite.positions.return_value = {"net": [{"tradingsymbol": "NIFTY12NOV2624600CE", "quantity": 0}]}
+
+    assert om.handle_exit(reason="EOD 15:10 Watchdog Exit") is True
+
+    assert kite.place_order.call_count == 1  # only the BUY
+    assert om.open_symbol is None and om._engine.position is None
+    assert "skipped" in om._notify.error.call_args.args[0]
+
+
+def test_fixed_mode_orders_strategy_lots():
+    mock_kite = MagicMock()
+    mock_kite.margins.return_value = {"available": {"live_balance": 100000.0, "cash": 100000.0}}
+    mock_kite.place_order.return_value = "ORDER_1"
+    mock_kite.orders.return_value = [{"order_id": "ORDER_1", "average_price": 245.0}]
+    order_mgr = OrderManager(
+        kite=mock_kite, signal_engine=SignalEngine(), notifier=MagicMock(), lot_size=65,
+        live_order_placement=True, state_manager=MagicMock(), lots=2,
+    )
+    order_mgr._buy(
+        symbol="NIFTY12NOV2624600CE", option_type="CE", spot=24550.0,
+        candle_time=datetime(2026, 11, 9, 10, 0, tzinfo=IST),
+        indicators={"rsi": 75.0, "upper_bb": 24500.0, "r1": 24520.0}, estimated_ltp=245.0,
+    )
+    assert mock_kite.place_order.call_args.kwargs["quantity"] == 130
 
 
 def _live_order_mgr_holding_pe(mock_kite, notifier=None, state=None):

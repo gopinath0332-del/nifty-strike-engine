@@ -15,6 +15,9 @@ from src.market_calendar import (
     is_market_hours,
     is_trading_day,
     is_weekend,
+    nifty_expiry_weekday,
+    nifty_monthly_expiry,
+    shift_to_previous_trading_day,
 )
 from src.discord_notifier import DiscordNotifier
 from src.session_manager import SessionManager
@@ -237,3 +240,36 @@ def test_sync_nse_holidays_network_failure_falls_back_to_cache(tmp_path, monkeyp
     assert "2026-05-20" in synced
     assert synced["2026-05-20"] == "General Election"
 
+
+
+# ----------------------------------------------------------------------
+# NIFTY expiry calendar (Thursday -> Tuesday from 1 Sep 2025)
+# ----------------------------------------------------------------------
+
+def test_nifty_expiry_weekday_cutover() -> None:
+    assert nifty_expiry_weekday(date(2025, 8, 31)) == 3  # Thursday
+    assert nifty_expiry_weekday(date(2025, 9, 1)) == 1   # Tuesday
+
+
+@pytest.mark.parametrize(
+    "year, month, expected",
+    [
+        (2025, 8, date(2025, 8, 28)),
+        (2025, 9, date(2025, 9, 30)),
+        (2026, 11, date(2026, 11, 23)),  # 24 Nov is a holiday -> Monday
+        (2026, 12, date(2026, 12, 29)),
+    ],
+)
+def test_nifty_monthly_expiry(year: int, month: int, expected: date) -> None:
+    assert nifty_monthly_expiry(year, month) == expected
+
+
+def test_expiry_on_holiday_moves_to_previous_trading_day(monkeypatch) -> None:
+    import src.market_calendar as mc
+
+    holiday = date(2026, 12, 29)  # scheduled monthly expiry (Tuesday)
+    monkeypatch.setattr(mc, "is_market_holiday", lambda d, **kw: d == holiday)
+    assert shift_to_previous_trading_day(holiday) == date(2026, 12, 28)
+    assert nifty_monthly_expiry(2026, 12) == date(2026, 12, 28)
+    # Skips the weekend when the previous day is not a trading day
+    assert shift_to_previous_trading_day(date(2026, 12, 13)) == date(2026, 12, 11)
