@@ -40,6 +40,7 @@ except Exception:
 from kiteconnect import KiteConnect
 
 from src.discord_notifier import DiscordNotifier
+from src.formatting import rs
 from src.firestore_service import FirestoreService
 from src.greeks import calculate_greeks
 from src.position_sizer import PositionSizer
@@ -696,8 +697,8 @@ class OrderManager:
             dyn_lots = self._sizer.calculate_compounding_lots(capital, premium_estimate)
             self._qty = dyn_lots * self._sizer.units_per_lot
             logger.info(
-                "[DYNAMIC SIZING] Capital=₹%,.2f | Alloc=%.0f%% | EstPrem=₹%.2f -> %d lot(s) (%d qty)",
-                capital, self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
+                "[DYNAMIC SIZING] Capital=%s | Alloc=%.0f%% | EstPrem=₹%.2f -> %d lot(s) (%d qty)",
+                rs(capital, 2), self._sizer.alloc_pct * 100, premium_estimate, dyn_lots, self._qty,
             )
         else:
             self._qty = self._base_qty
@@ -709,8 +710,8 @@ class OrderManager:
             if not is_sufficient:
                 shortfall = required_margin - avail_balance
                 logger.error(
-                    "LIVE order aborted for %s: Insufficient margin (Required=₹%.2f, Available=₹%.2f, Shortfall=₹%.2f)",
-                    symbol, required_margin, avail_balance, shortfall,
+                    "LIVE order aborted for %s: Insufficient margin (Required=%s, Available=%s, Shortfall=%s)",
+                    symbol, rs(required_margin, 2), rs(avail_balance, 2), rs(shortfall, 2),
                 )
                 self._notify.margin_insufficient(
                     symbol=symbol,

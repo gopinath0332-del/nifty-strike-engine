@@ -21,6 +21,7 @@ Core Rules:
 """
 
 from __future__ import annotations
+from src.formatting import rs
 
 import csv
 import logging
@@ -160,7 +161,7 @@ class PositionSizer:
                 pnl_needed=self.profit_step_per_lot,
                 pnl_progress_pct=0.0,
                 headline="Base Sizing Active",
-                reason=f"No trades logged yet. Starting at base size of {self.base_lots} lot ({self.base_lots * self.units_per_lot} units) with ₹{effective_base_cap:,.2f} capital.",
+                reason=f"No trades logged yet. Starting at base size of {self.base_lots} lot ({self.base_lots * self.units_per_lot} units) with {rs(effective_base_cap, 2)} capital.",
             )
 
         # Clean and calculate running performance
@@ -244,12 +245,12 @@ class PositionSizer:
                     pnl_progress_pct=100.0,
                     headline="Margin Insufficient for Scale-Up",
                     reason=(
-                        f"Strategy profit target reached (₹{net_pnl:+,.2f}), but Zerodha available cash (₹{broker_capital:,.2f}) "
-                        f"is below recommended margin buffer of ₹{est_margin_needed:,.2f} for {new_lots} lots. Holding at {active_lots} lot(s)."
+                        f"Strategy profit target reached ({rs(net_pnl, 2, sign=True)}), but Zerodha available cash ({rs(broker_capital, 2)}) "
+                        f"is below recommended margin buffer of {rs(est_margin_needed, 2)} for {new_lots} lots. Holding at {active_lots} lot(s)."
                     ),
                 )
 
-            cap_note = f" (Zerodha Cash: ₹{broker_capital:,.2f})" if broker_capital is not None else ""
+            cap_note = f" (Zerodha Cash: {rs(broker_capital, 2)})" if broker_capital is not None else ""
             return SizingDecision(
                 recommended_lots=new_lots,
                 current_lots=active_lots,
@@ -267,8 +268,8 @@ class PositionSizer:
                 pnl_progress_pct=100.0,
                 headline="🚀 Scale-Up Milestone Reached!",
                 reason=(
-                    f"Completed {trades_on_tier} trades on tier with ₹{net_pnl:+,.2f} profit "
-                    f"(target was ₹{target_pnl_for_next:,.2f}){cap_note}. "
+                    f"Completed {trades_on_tier} trades on tier with {rs(net_pnl, 2, sign=True)} profit "
+                    f"(target was {rs(target_pnl_for_next, 2)}){cap_note}. "
                     f"Eligible to scale from {active_lots} lot(s) to {new_lots} lot(s) ({new_lots * self.units_per_lot} units)."
                 ),
             )
@@ -293,7 +294,7 @@ class PositionSizer:
             reason=(
                 f"Currently on {active_lots} lot(s). "
                 f"Progress to next lot: {trades_on_tier}/{self.min_trades_per_scale} trades, "
-                f"₹{net_pnl:+,.2f}/₹{target_pnl_for_next:,.2f} profit ({pnl_progress_pct:.1f}%)."
+                f"{rs(net_pnl, 2, sign=True)}/{rs(target_pnl_for_next, 2)} profit ({pnl_progress_pct:.1f}%)."
             ),
         )
 
@@ -371,7 +372,7 @@ class PositionSizer:
                         "date": trade_dt,
                         "trade_num": idx + 1,
                         "type": "SCALE_UP",
-                        "details": f"Profit hit ₹{total_profit:,.2f} over {self.min_trades_per_scale}+ trades. Scaled up to {active_lots} lot(s).",
+                        "details": f"Profit hit {rs(total_profit, 2)} over {self.min_trades_per_scale}+ trades. Scaled up to {active_lots} lot(s).",
                     })
 
             sim_lots.append(active_lots)
@@ -481,7 +482,7 @@ class PositionSizer:
                     "from_lots": prev_lots,
                     "to_lots": lots,
                     "capital": round(running_equity, 2),
-                    "details": f"Capital reached ₹{running_equity:,.2f}. Scaled up from {prev_lots} to {lots} lot(s) ({qty} qty).",
+                    "details": f"Capital reached {rs(running_equity, 2)}. Scaled up from {prev_lots} to {lots} lot(s) ({qty} qty).",
                 })
             elif lots < prev_lots:
                 action_taken = f"STEP_DOWN ({prev_lots}->{lots})"
@@ -492,7 +493,7 @@ class PositionSizer:
                     "from_lots": prev_lots,
                     "to_lots": lots,
                     "capital": round(running_equity, 2),
-                    "details": f"Capital dipped to ₹{running_equity:,.2f}. Stepped down from {prev_lots} to {lots} lot(s) ({qty} qty).",
+                    "details": f"Capital dipped to {rs(running_equity, 2)}. Stepped down from {prev_lots} to {lots} lot(s) ({qty} qty).",
                 })
             else:
                 action_taken = "MAINTAIN"
