@@ -569,7 +569,7 @@ class SessionManager:
         """
         Continuous background watchdog running during active market session:
           1. Hard EOD Exit Guard: Ensures open positions are force-closed at eod_exit_time
-             (default 15:00 IST), completely independent of whether WebSocket ticks or candles arrive.
+             completely independent of whether WebSocket ticks or candles arrive.
           2. WebSocket Health Guard: Detects stalled feeds (>60s without ticks during market hours)
              and triggers automatic connection reset.
           3. Market Close Guard: Dispatches EOD summary and shuts down session at 15:30 IST.
@@ -586,7 +586,7 @@ class SessionManager:
                 now_ist = datetime.now(tz=IST)
                 now_t = now_ist.time()
 
-                # 1. Hard EOD Exit Guard (at or after 15:00 IST)
+                # 1. Hard EOD Exit Guard (at or after eod_exit_time)
                 if now_t >= eod_target and self._order_mgr.open_symbol is not None:
                     open_sym = self._order_mgr.open_symbol
                     logger.warning(

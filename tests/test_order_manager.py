@@ -277,7 +277,10 @@ def test_record_sizing_weekly_and_monthly_strike_parsing():
 
 def test_live_orders_pass_market_protection():
     mock_kite = MagicMock()
-    mock_kite.positions.return_value = {"net": []}
+    mock_kite.positions.side_effect = [
+        {"net": []},  # entry: nothing held yet
+        {"net": [{"tradingsymbol": "NIFTY26D0125900CE", "quantity": 65, "product": "MIS"}]},
+    ]
     mock_kite.margins.return_value = {"available": {"live_balance": 100000.0}}
     mock_kite.place_order.side_effect = ["BUY_1", "SELL_1"]
     mock_kite.orders.return_value = [
@@ -409,7 +412,10 @@ def test_handle_exit_uses_adopted_nrml_product_and_retries_fill_price():
 def test_configured_nrml_product_used_for_entry_state_and_reset():
     mock_kite = MagicMock()
     mock_kite.margins.return_value = {"available": {"live_balance": 100000.0}}
-    mock_kite.positions.return_value = {"net": []}
+    mock_kite.positions.side_effect = [
+        {"net": []},  # entry: nothing held yet
+        {"net": [{"tradingsymbol": "NIFTY26NOV25000CE", "quantity": 65, "product": "NRML"}]},
+    ]
     mock_kite.place_order.side_effect = ["BUY_NRML_1", "EXIT_NRML_1"]
     mock_kite.orders.side_effect = [
         [{"order_id": "BUY_NRML_1", "status": "COMPLETE", "average_price": 150.0}],
@@ -605,3 +611,88 @@ def test_order_manager_fetches_charges_from_kite_virtual_contract_note():
 
 
 
+
+
+def _live_order_mgr_holding_pe(mock_kite, notifier=None, state=None):
+    engine = SignalEngine()
+    engine.on_entry_filled("PE")
+    order_mgr = OrderManager(
+        kite=mock_kite,
+        signal_engine=engine,
+        notifier=notifier or MagicMock(),
+        lot_size=65,
+        live_order_placement=True,
+        state_manager=state or MagicMock(),
+        product="NRML",
+    )
+    order_mgr.restore_state(
+        symbol="NIFTY26D2225950PE", entry_price=284.0, trade_id="T_PE", qty=65, product="NRML"
+    )
+    return order_mgr, engine
+
+
+def test_exit_skips_sell_when_position_closed_manually_at_broker():
+    # 2026-12-16 incident: position closed in Kite at 15:17, EOD watchdog must not SELL (naked short).
+    mock_kite = MagicMock()
+    mock_kite.positions.return_value = {
+        "net": [{"tradingsymbol": "NIFTY26D2225950PE", "quantity": 0, "product": "NRML"}]
+    }
+    mock_kite.orders.return_value = [
+        {"tradingsymbol": "NIFTY26D2225950PE", "transaction_type": "BUY", "status": "COMPLETE", "average_price": 284.0},
+        {"tradingsymbol": "NIFTY26D2225950PE", "transaction_type": "SELL", "status": "COMPLETE", "average_price": 326.05},
+    ]
+    notifier, state = MagicMock(), MagicMock()
+    order_mgr, engine = _live_order_mgr_holding_pe(mock_kite, notifier, state)
+
+    order_mgr.handle_exit(reason="EOD 15:20 Watchdog Exit", candle_time=datetime(2026, 12, 16, 15, 20, tzinfo=IST))
+
+    mock_kite.place_order.assert_not_called()
+    assert order_mgr.open_symbol is None
+    assert engine.position is None
+    state.record_exit.assert_called_once()
+    exit_kwargs = notifier.exit_signal.call_args.kwargs
+    assert exit_kwargs["exit_price"] == 326.05
+    assert "closed at broker" in exit_kwargs["reason"]
+
+
+def test_exit_not_sent_when_broker_positions_unavailable():
+    mock_kite = MagicMock()
+    mock_kite.positions.side_effect = Exception("network down")
+    order_mgr, _ = _live_order_mgr_holding_pe(mock_kite)
+
+    order_mgr.handle_exit(reason="EOD 15:20 Watchdog Exit")
+
+    mock_kite.place_order.assert_not_called()
+    assert order_mgr.open_symbol == "NIFTY26D2225950PE"  # kept, watchdog retries
+
+
+def test_exit_sells_at_most_broker_quantity():
+    mock_kite = MagicMock()
+    mock_kite.positions.return_value = {
+        "net": [{"tradingsymbol": "NIFTY26D2225950PE", "quantity": 30, "product": "NRML"}]
+    }
+    mock_kite.place_order.return_value = "SELL_1"
+    mock_kite.orders.return_value = [{"order_id": "SELL_1", "status": "COMPLETE", "average_price": 300.0}]
+    order_mgr, _ = _live_order_mgr_holding_pe(mock_kite)
+
+    order_mgr.handle_exit(reason="ST Flip Exit")
+
+    assert mock_kite.place_order.call_args.kwargs["quantity"] == 30
+    assert order_mgr._notify.exit_signal.call_args.kwargs["qty"] == 30
+
+
+def test_repeated_exit_failures_dedupe_alerts_and_back_off():
+    mock_kite = MagicMock()
+    mock_kite.positions.return_value = {
+        "net": [{"tradingsymbol": "NIFTY26D2225950PE", "quantity": 65, "product": "NRML"}]
+    }
+    mock_kite.place_order.side_effect = Exception("Insufficient funds")
+    notifier = MagicMock()
+    order_mgr, _ = _live_order_mgr_holding_pe(mock_kite, notifier)
+
+    for _ in range(10):  # watchdog fires every 5s
+        order_mgr.handle_exit(reason="EOD 15:20 Watchdog Exit")
+
+    assert mock_kite.place_order.call_count == 3  # then backs off for 60s
+    assert notifier.error.call_count == 2  # first failure + "check manually"
+    assert order_mgr.open_symbol == "NIFTY26D2225950PE"

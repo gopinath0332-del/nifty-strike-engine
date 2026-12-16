@@ -103,6 +103,8 @@ class OrderManager:
         self._current_trade_id: str | None = None
         self._entry_order_id: str | None = None
         self._open_product: str = self._default_product
+        self._exit_failures = 0
+        self._next_exit_attempt = 0.0
 
     # ------------------------------------------------------------------
     # Public API
@@ -203,45 +205,57 @@ class OrderManager:
         exit_product = self._open_product or self._default_product
 
         if self._live:
-            try:
-                positions_data = self._kite.positions()
-                net_positions = positions_data.get("net", []) if isinstance(positions_data, dict) else []
-                if isinstance(net_positions, list):
-                    for pos in net_positions:
-                        if str(pos.get("tradingsymbol", "")) == symbol and int(pos.get("quantity", 0)) > 0:
-                            broker_prod = str(pos.get("product") or "").upper()
-                            if broker_prod:
-                                if broker_prod != exit_product:
-                                    logger.warning(
-                                        "Exit product adjusted from %s to broker product %s for %s",
-                                        exit_product, broker_prod, symbol,
-                                    )
-                                exit_product = broker_prod
-                            break
-            except Exception as exc:
-                logger.warning("Could not verify broker position product before exit: %s", exc)
+            if time.monotonic() < self._next_exit_attempt:
+                return  # backing off after repeated exit failures
 
+            # A SELL without a held long opens a naked short, so never sell unverified.
+            broker_qty = 0
             try:
-                order_id = self._kite.place_order(
-                    variety=KiteConnect.VARIETY_REGULAR,
-                    exchange=KiteConnect.EXCHANGE_NFO,
-                    tradingsymbol=symbol,
-                    transaction_type=KiteConnect.TRANSACTION_TYPE_SELL,
-                    quantity=self._qty,
-                    product=exit_product,
-                    order_type=KiteConnect.ORDER_TYPE_MARKET,
-                    validity=KiteConnect.VALIDITY_DAY,
-                    market_protection=-1,
-                )
-                exit_order_id = str(order_id)
-                logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
-                fill = self._fetch_fill_price(order_id)
-                if fill is not None:
-                    opt_exit_price = fill
+                for pos in self._kite.positions()["net"]:
+                    if str(pos.get("tradingsymbol", "")) == symbol and int(pos.get("quantity", 0)) > 0:
+                        broker_qty = int(pos["quantity"])
+                        broker_prod = str(pos.get("product") or "").upper()
+                        if broker_prod:
+                            if broker_prod != exit_product:
+                                logger.warning(
+                                    "Exit product adjusted from %s to broker product %s for %s",
+                                    exit_product, broker_prod, symbol,
+                                )
+                            exit_product = broker_prod
+                        break
             except Exception as exc:
-                logger.error("Exit order failed: %s", exc)
-                self._notify.error(f"Exit order failed for {symbol}: {exc}")
+                self._exit_failed(symbol, f"could not verify broker position, exit order not sent: {exc}")
                 return
+
+            if broker_qty <= 0:
+                logger.warning(
+                    "%s is no longer held at the broker (closed outside the engine). Skipping exit order.", symbol
+                )
+                reason = f"{reason} (closed at broker)"
+                opt_exit_price = self._manual_exit_fill_price(symbol)
+            else:
+                # Partial manual exit: sell (and book P&L on) only what is left. _buy resets _qty.
+                self._qty = min(self._qty, broker_qty)
+                try:
+                    order_id = self._kite.place_order(
+                        variety=KiteConnect.VARIETY_REGULAR,
+                        exchange=KiteConnect.EXCHANGE_NFO,
+                        tradingsymbol=symbol,
+                        transaction_type=KiteConnect.TRANSACTION_TYPE_SELL,
+                        quantity=self._qty,
+                        product=exit_product,
+                        order_type=KiteConnect.ORDER_TYPE_MARKET,
+                        validity=KiteConnect.VALIDITY_DAY,
+                        market_protection=-1,
+                    )
+                    exit_order_id = str(order_id)
+                    logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
+                    fill = self._fetch_fill_price(order_id)
+                    if fill is not None:
+                        opt_exit_price = fill
+                except Exception as exc:
+                    self._exit_failed(symbol, str(exc))
+                    return
         else:
             logger.info("[SIMULATION] Exit order skipped (LIVE_ORDER_PLACEMENT=false)")
 
@@ -341,6 +355,36 @@ class OrderManager:
         self._current_trade_id = None
         self._entry_order_id = None
         self._open_product = self._default_product
+        self._exit_failures = 0
+        self._next_exit_attempt = 0.0
+
+    def _exit_failed(self, symbol: str, detail: str) -> None:
+        """Log an exit failure; alert on the 1st and 3rd, then retry only every 60s."""
+        self._exit_failures += 1
+        logger.error("Exit attempt %d failed for %s: %s", self._exit_failures, symbol, detail)
+        if self._exit_failures == 1:
+            self._notify.error(f"Exit order failed for {symbol}: {detail}")
+        elif self._exit_failures == 3:
+            self._notify.error(
+                f"Exit for {symbol} failed 3 times; retrying every 60s. CHECK THE POSITION MANUALLY. Last error: {detail}"
+            )
+        if self._exit_failures >= 3:
+            self._next_exit_attempt = time.monotonic() + 60.0
+
+    def _manual_exit_fill_price(self, symbol: str) -> float | None:
+        """Average price of the latest completed SELL for symbol today (e.g. a manual exit in Kite)."""
+        try:
+            sells = [
+                o for o in self._kite.orders()
+                if o.get("tradingsymbol") == symbol
+                and o.get("transaction_type") == KiteConnect.TRANSACTION_TYPE_SELL
+                and o.get("status") == "COMPLETE"
+                and float(o.get("average_price") or 0) > 0
+            ]
+            return float(sells[-1]["average_price"]) if sells else None
+        except Exception as exc:
+            logger.warning("Could not fetch manual exit fill for %s: %s", symbol, exc)
+            return None
 
     def _fetch_trade_charges(
         self,
