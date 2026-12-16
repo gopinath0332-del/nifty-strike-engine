@@ -16,6 +16,7 @@ Embed colours
 """
 
 from __future__ import annotations
+from src.formatting import rs
 
 import logging
 import queue
@@ -320,7 +321,7 @@ class DiscordNotifier:
     def margin_insufficient(
         self,
         symbol: str,
-        option_type: str,
+        side: str,
         required_margin: float,
         available_balance: float,
         qty: int,
@@ -332,16 +333,18 @@ class DiscordNotifier:
             fields.append(("Strategy", f"**{strategy_label}**", False))
         fields.extend([
             ("Contract", symbol, True),
-            ("Option Type", option_type, True),
+            ("Order", f"{side} (MARKET)", True),
             ("Quantity", f"{qty} units", True),
             ("Required Margin", f"{rs(required_margin, 2)}", True),
             ("Available Cash", f"{rs(available_balance, 2)}", True),
             ("Shortfall", f"{rs(shortfall, 2)}", True),
-            ("Action", "Deposit funds or adjust lot size in settings.yml", False),
+            ("Action", "Order was not sent to the exchange. No retries: this strategy's orders are paused for the rest of today. "
+                       "Check the position in Kite and act manually.", False),
         ])
+        prefix = f"[{strategy_label}] " if strategy_label else ""
         self._send(
             color=_COLOR["error"],
-            title=f"❌ [{strategy_label}] Order Aborted: Insufficient Margin" if strategy_label else "❌ Order Aborted: Insufficient Margin",
+            title=f"❌ {prefix}{side} Order NOT Sent: Insufficient Funds",
             fields=fields,
         )
 

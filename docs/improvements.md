@@ -13,7 +13,7 @@ Based on a comprehensive review of the entire codebase ([`src/`](src), [`scripts
 #### B. Position State Persistence & Crash Recovery
 
 - **Current Issue**: `OrderManager` and `SignalEngine` store `_open_symbol`, `_entry_price`, and `_trade_today` only in RAM. If the Raspberry Pi experiences a power blip, Wi-Fi reconnection, or systemd restart while a position is open:
-  1. It forgets it has an open position (leaving an unmanaged naked option on Zerodha with no trailing stop or 15:00 EOD exit).
+  1. It forgets it has an open position (leaving an unmanaged naked option on Zerodha with no trailing stop or EOD exit).
   2. It resets `_trade_today = 0`, potentially triggering a second trade on the same day.
 - **Improvement**:
   - Save active state to a local JSON file (`data/active_position.json`) on entry and remove it on exit.

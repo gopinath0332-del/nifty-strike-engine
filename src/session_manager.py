@@ -703,7 +703,7 @@ class SessionManager:
         """
         Continuous background watchdog running during active market session:
           1. Hard EOD Exit Guard: Ensures open positions are force-closed at eod_exit_time
-             (default 15:00 IST), completely independent of whether WebSocket ticks or candles arrive.
+             completely independent of whether WebSocket ticks or candles arrive.
           2. WebSocket Health Guard: Detects stalled feeds (>60s without ticks during market hours)
              and triggers automatic connection reset.
           3. Market Close Guard: Dispatches EOD summary and shuts down session at 15:30 IST.

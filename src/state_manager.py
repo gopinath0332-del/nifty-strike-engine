@@ -247,7 +247,7 @@ class StateManager:
                         f"• Contract: `{broker_sym}` ({opt_type}, {broker_product})\n"
                         f"• Quantity: {broker_qty} units\n"
                         f"• Entry Price: ₹{broker_fill:.2f}\n"
-                        f"• Status: Re-linked to active trailing stop & 15:00 EOD exit."
+                        f"• Status: Re-linked to active trailing stop & EOD exit."
                     )
                     if saved_date != today_str:
                         recovery_msg += f"\n• ⚠️ Held OVERNIGHT from {saved_date}: check it; it exits on the next signal or at EOD today."

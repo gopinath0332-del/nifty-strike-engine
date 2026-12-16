@@ -151,6 +151,9 @@ class OrderManager:
         self._current_trade_id: str | None = None
         self._entry_order_id: str | None = None
         self._open_product: str = self._default_product
+        self._exit_failures = 0
+        self._next_exit_attempt = 0.0
+        self._funds_blocked_on = None  # date of an insufficient-funds abort; no orders for the rest of that day
 
     # ------------------------------------------------------------------
     # Public API
@@ -202,6 +205,62 @@ class OrderManager:
         except Exception as exc:
             logger.warning("Could not verify Kite account margins: %s. Proceeding with caution.", exc)
             return True, -1.0
+
+    def _place(self, transaction_type: str, symbol: str, product: str, fallback_required: float = 0.0) -> str | None:
+        """
+        Place a MARKET order on the underlying's option exchange (NFO / BFO) only if the account can fund it.
+
+        Required margin comes from Kite's order_margins, which nets existing positions
+        (closing a held long needs ~0, a naked short needs full margin). If funds are short,
+        sends ONE Discord alert and blocks this strategy's orders for the rest of the day.
+        Returns the order id, or None when the order was not sent.
+        """
+        today = datetime.now(tz=IST).date()
+        if self._funds_blocked_on == today:
+            return None
+        order = dict(
+            variety=KiteConnect.VARIETY_REGULAR,
+            exchange=self._ul.exchange,
+            tradingsymbol=symbol,
+            transaction_type=transaction_type,
+            quantity=self._qty,
+            product=product,
+            order_type=KiteConnect.ORDER_TYPE_MARKET,
+        )
+        try:
+            required = float(self._kite.order_margins([{**order, "price": 0}])[0]["total"])
+        except Exception as exc:
+            logger.warning("Could not fetch order margin for %s: %s. Using estimate %s.", symbol, exc, rs(fallback_required, 2))
+            required = fallback_required
+
+        is_sufficient, available = self.check_margin_sufficient(required, symbol)
+        if not is_sufficient:
+            self._funds_blocked_on = today
+            logger.error(
+                "LIVE %s order NOT sent for %s: insufficient funds (Required=%s, Available=%s). "
+                "No further orders today.",
+                transaction_type, symbol, rs(required, 2), rs(available, 2),
+            )
+            label = {"strategy_label": self._strategy_label} if self._strategy_id else {}
+            self._notify.margin_insufficient(
+                symbol=symbol,
+                side=transaction_type,
+                required_margin=required,
+                available_balance=available,
+                qty=self._qty,
+                **label,
+            )
+            return None
+
+        live = dict(order, validity=KiteConnect.VALIDITY_DAY, market_protection=-1, tag=self.order_tag)
+        try:
+            return str(self._kite.place_order(**live))
+        except InputException as exc:
+            # An order must never depend on a label. InputException = request refused, so no order exists yet.
+            if not live["tag"]:
+                raise
+            logger.warning("%s for %s rejected with tag %s (%s); retrying without tag.", transaction_type, symbol, live["tag"], exc)
+            return str(self._kite.place_order(**{**live, "tag": None}))
 
     def handle_ce_entry(self, spot: float, candle_time: datetime, indicators: dict) -> None:
         """Buy a CE (call) option based on configured strike selection mode (DELTA or PREMIUM)."""
@@ -274,70 +333,55 @@ class OrderManager:
         exit_order_id: str | None = None
         exit_product = self._open_product or self._default_product
 
-        # None = unknown (positions call failed): sell anyway. False = broker holds none: never sell.
-        broker_holds: bool | None = None
         if self._live:
-            try:
-                positions_data = self._kite.positions()
-                net_positions = positions_data.get("net") if isinstance(positions_data, dict) else None
-                if isinstance(net_positions, list):
-                    broker_holds = False
-                    for pos in net_positions:
-                        if str(pos.get("tradingsymbol", "")) == symbol and int(pos.get("quantity", 0)) > 0:
-                            broker_holds = True
-                            broker_prod = str(pos.get("product") or "").upper()
-                            if broker_prod:
-                                if broker_prod != exit_product:
-                                    logger.warning(
-                                        "Exit product adjusted from %s to broker product %s for %s",
-                                        exit_product, broker_prod, symbol,
-                                    )
-                                exit_product = broker_prod
-                            break
-            except Exception as exc:
-                logger.warning("Could not verify broker position product before exit: %s", exc)
+            if time.monotonic() < self._next_exit_attempt:
+                return False  # backing off after repeated exit failures
 
-        if self._live and broker_holds is False:
-            # Already flat (earlier sell whose response was lost, or closed by hand): a SELL now would open a short.
-            logger.warning("Exit for %s skipped: broker holds no open quantity; recording the exit.", symbol)
-            self._notify.error(
-                f"{self._strategy_label}: exit SELL for {symbol} skipped, the broker shows no open quantity "
-                f"(already sold or closed manually). Recorded as exited; please check the Kite order book."
-            )
-        elif self._live:
+            # A SELL without a held long opens a naked short, so never sell unverified.
+            broker_qty = 0
             try:
-                sell = dict(
-                    variety=KiteConnect.VARIETY_REGULAR,
-                    exchange=self._ul.exchange,
-                    tradingsymbol=symbol,
-                    transaction_type=KiteConnect.TRANSACTION_TYPE_SELL,
-                    quantity=self._qty,
-                    product=exit_product,
-                    order_type=KiteConnect.ORDER_TYPE_MARKET,
-                    validity=KiteConnect.VALIDITY_DAY,
-                    market_protection=-1,
-                    tag=self.order_tag,
-                )
-                try:
-                    order_id = self._kite.place_order(**sell)
-                except InputException as exc:
-                    # An exit must never depend on a label. InputException = request refused, so no order exists yet.
-                    if not sell["tag"]:
-                        raise
-                    logger.warning("Exit for %s rejected with tag %s (%s); retrying without tag.", symbol, sell["tag"], exc)
-                    order_id = self._kite.place_order(**{**sell, "tag": None})
-                exit_order_id = str(order_id)
-                logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
-                fill = self._fetch_fill_price(order_id)
-                if fill is not None:
-                    opt_exit_price = fill
+                for pos in self._kite.positions()["net"]:
+                    if str(pos.get("tradingsymbol", "")) == symbol and int(pos.get("quantity", 0)) > 0:
+                        broker_qty = int(pos["quantity"])
+                        broker_prod = str(pos.get("product") or "").upper()
+                        if broker_prod:
+                            if broker_prod != exit_product:
+                                logger.warning(
+                                    "Exit product adjusted from %s to broker product %s for %s",
+                                    exit_product, broker_prod, symbol,
+                                )
+                            exit_product = broker_prod
+                        break
             except Exception as exc:
-                logger.error("Exit order failed: %s", exc)
-                self._notify.error(
-                    f"Exit order failed for {symbol}: {exc}\n"
-                    f"Position is STILL OPEN at the broker; the engine keeps managing it and will retry."
-                )
+                self._exit_failed(symbol, f"could not verify broker position, exit order not sent: {exc}")
                 return False
+
+            if broker_qty <= 0:
+                # Already flat (earlier sell whose response was lost, or closed by hand): a SELL now would open a short.
+                logger.warning(
+                    "%s is no longer held at the broker (closed outside the engine). Skipping exit order.", symbol
+                )
+                self._notify.error(
+                    f"{self._strategy_label}: exit SELL for {symbol} skipped, the broker shows no open quantity "
+                    f"(already sold or closed manually). Recorded as exited; please check the Kite order book."
+                )
+                reason = f"{reason} (closed at broker)"
+                opt_exit_price = self._manual_exit_fill_price(symbol)
+            else:
+                # Partial manual exit: sell (and book P&L on) only what is left. _buy resets _qty.
+                self._qty = min(self._qty, broker_qty)
+                try:
+                    order_id = self._place(KiteConnect.TRANSACTION_TYPE_SELL, symbol, exit_product)
+                    if order_id is None:
+                        return False  # insufficient funds: alerted once, no retry
+                    exit_order_id = order_id
+                    logger.info("LIVE exit order placed: order_id=%s product=%s", order_id, exit_product)
+                    fill = self._fetch_fill_price(order_id)
+                    if fill is not None:
+                        opt_exit_price = fill
+                except Exception as exc:
+                    self._exit_failed(symbol, str(exc))
+                    return False
         else:
             logger.info("[SIMULATION] Exit order skipped (LIVE_ORDER_PLACEMENT=false)")
 
@@ -441,7 +485,40 @@ class OrderManager:
         self._current_trade_id = None
         self._entry_order_id = None
         self._open_product = self._default_product
+        self._exit_failures = 0
+        self._next_exit_attempt = 0.0
         return True
+
+    def _exit_failed(self, symbol: str, detail: str) -> None:
+        """Log an exit failure; alert on the 1st and 3rd, then retry only every 60s."""
+        self._exit_failures += 1
+        logger.error("Exit attempt %d failed for %s: %s", self._exit_failures, symbol, detail)
+        if self._exit_failures == 1:
+            self._notify.error(
+                f"Exit order failed for {symbol}: {detail}\n"
+                f"Position is STILL OPEN at the broker; the engine keeps managing it and will retry."
+            )
+        elif self._exit_failures == 3:
+            self._notify.error(
+                f"Exit for {symbol} failed 3 times; retrying every 60s. CHECK THE POSITION MANUALLY. Last error: {detail}"
+            )
+        if self._exit_failures >= 3:
+            self._next_exit_attempt = time.monotonic() + 60.0
+
+    def _manual_exit_fill_price(self, symbol: str) -> float | None:
+        """Average price of the latest completed SELL for symbol today (e.g. a manual exit in Kite)."""
+        try:
+            sells = [
+                o for o in self._kite.orders()
+                if o.get("tradingsymbol") == symbol
+                and o.get("transaction_type") == KiteConnect.TRANSACTION_TYPE_SELL
+                and o.get("status") == "COMPLETE"
+                and float(o.get("average_price") or 0) > 0
+            ]
+            return float(sells[-1]["average_price"]) if sells else None
+        except Exception as exc:
+            logger.warning("Could not fetch manual exit fill for %s: %s", symbol, exc)
+            return None
 
     def _fetch_trade_charges(
         self,
@@ -771,45 +848,19 @@ class OrderManager:
         else:
             self._qty = self._base_qty * self._lots
 
-        required_margin = round(premium_estimate * self._qty, 2)
-
-        if self._live:
-            is_sufficient, avail_balance = self.check_margin_sufficient(required_margin, symbol)
-            if not is_sufficient:
-                shortfall = required_margin - avail_balance
-                logger.error(
-                    "LIVE order aborted for %s: Insufficient margin (Required=%s, Available=%s, Shortfall=%s)",
-                    symbol, rs(required_margin, 2), rs(avail_balance, 2), rs(shortfall, 2),
-                )
-                margin_kwargs: dict[str, Any] = {
-                    "symbol": symbol,
-                    "option_type": option_type,
-                    "required_margin": required_margin,
-                    "available_balance": avail_balance,
-                    "qty": self._qty,
-                }
-                if self._strategy_id:
-                    margin_kwargs["strategy_label"] = self._strategy_label
-                self._notify.margin_insufficient(**margin_kwargs)
-                return
-
         fill_price: float | None = None
 
         if self._live:
             try:
-                order_id = self._kite.place_order(
-                    variety=KiteConnect.VARIETY_REGULAR,
-                    exchange=self._ul.exchange,
-                    tradingsymbol=symbol,
-                    transaction_type=KiteConnect.TRANSACTION_TYPE_BUY,
-                    quantity=self._qty,
-                    product=self._default_product,
-                    order_type=KiteConnect.ORDER_TYPE_MARKET,
-                    validity=KiteConnect.VALIDITY_DAY,
-                    market_protection=-1,
-                    tag=self.order_tag,
+                order_id = self._place(
+                    KiteConnect.TRANSACTION_TYPE_BUY,
+                    symbol,
+                    self._default_product,
+                    fallback_required=round(premium_estimate * self._qty, 2),
                 )
-                self._entry_order_id = str(order_id)
+                if order_id is None:
+                    return  # insufficient funds: alerted once, no retry
+                self._entry_order_id = order_id
                 logger.info("LIVE buy order placed: order_id=%s", order_id)
                 # Fetch average fill price (best-effort, fall back to estimated LTP)
                 fill_price = self._fetch_fill_price(order_id)

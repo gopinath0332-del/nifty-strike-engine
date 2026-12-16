@@ -16,7 +16,7 @@ This document describes the complete trading rules, strike selection logic, risk
 | **Expiry** | Current weekly expiry; rolls to next week on expiry day | `src/strike_selector.py` |
 | **Position Sizing** | **Fixed 1 lot (`65` units)** *(optional `DYNAMIC` mode)* | `config/settings.yml` |
 | **Entry Window** | `09:20 IST` (skips opening candle) to `< 14:45 IST` | `config/settings.yml` |
-| **Hard EOD Exit** | `15:00 IST` | `src/signal_engine.py` |
+| **Hard EOD Exit** | `15:20 IST` (`timing.eod_exit_time`) | `src/signal_engine.py` |
 
 ---
 
@@ -92,7 +92,17 @@ An open position is closed immediately when either condition triggers (`src/sign
    - **CE held** and `bear_trend == True` → Exit (`"ST Flip Exit"`)
    - **PE held** and `bull_trend == True` → Exit (`"ST Flip Exit"`)
 2. **Hard EOD Exit:**
-   - Time `>= 15:00 IST` → Force-close any open position.
+   - Time `>= eod_exit_time` (`15:20 IST`) → Force-close any open position (signal engine on candle close, plus an independent session watchdog that checks every 5s).
+
+**Live exit safety (`src/order_manager.py`):**
+- Before every exit SELL the engine re-reads `kite.positions()`. It sells at most the quantity the broker actually holds, so an exit can never open a naked short.
+- If the broker shows no long position (for example you closed it manually in Kite), no order is sent. The trade is recorded as `"<reason> (closed at broker)"` at the price of your manual SELL from `kite.orders()`, and the engine state is cleared.
+- If `kite.positions()` fails, the exit is skipped and retried on the next watchdog tick.
+- If exit orders keep failing, Discord alerts on the 1st and 3rd failure only; after 3 failures the engine retries every 60s instead of every tick. Check the position manually when you see the second alert.
+
+**Funds check before every order (BUY and SELL):**
+- Before any order is sent to the exchange, the engine asks Kite `order_margins()` for that exact order. Kite nets existing positions, so closing a held long needs about ₹0 while a new or naked short needs full margin. If that call fails, entries fall back to premium × qty and exits to ₹0.
+- The required amount is compared with `margins()` available cash. If funds are short, the order is **not sent**, Discord gets one `❌ <BUY|SELL> Order NOT Sent: Insufficient Funds` alert, and **no further orders are placed for the rest of that day** (no retries). Check the position in Kite and act manually.
 
 ---
 

@@ -28,6 +28,7 @@ def test_inr(value, decimals, sign, expected):
 
 def test_rs_puts_sign_before_symbol():
     assert rs(2398494) == "₹23,98,494"
+    assert rs(300098.34, 2) == "₹3,00,098.34"
     assert rs(-52302) == "-₹52,302"
     assert rs(1250, sign=True) == "+₹1,250"
     assert rs(126870.46, 2, sign=True) == "+₹1,26,870.46"
