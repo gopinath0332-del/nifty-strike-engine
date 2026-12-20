@@ -148,6 +148,12 @@ def test_select_by_premium_with_mock_kite() -> None:
     assert inst is not None
     assert inst["strike"] == 24600.0
 
+    # Live quote flag drops when the next selection has no quotes
+    assert selector.last_ltp_live is True
+    mock_kite.ltp.return_value = {}
+    selector.select_by_premium(24600.0, "CE", current_date=datetime.date(2026, 11, 6))
+    assert selector.last_ltp_live is False
+
 
 def test_select_by_premium_rolls_on_expiry_day() -> None:
     mock_kite = MagicMock()
@@ -215,6 +221,7 @@ def test_select_by_delta_ce_and_pe_with_mock_kite() -> None:
     ce_sym, ce_ltp = selector.select_by_delta(
         spot, "CE", target_delta=0.65, current_date=eval_dt.date(), now_dt=eval_dt
     )
+    assert selector.last_ltp_live is True
     assert ce_sym == "NIFTY26N1224900CE"
     assert ce_ltp > 0
 

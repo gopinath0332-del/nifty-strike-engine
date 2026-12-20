@@ -5,7 +5,7 @@ Unit tests for OrderManager, including margin pre-check and order placement safe
 """
 
 from datetime import datetime, timezone, timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import pytest
 
 from src.order_manager import OrderManager
@@ -736,3 +736,66 @@ def test_closing_sell_with_zero_margin_is_placed():
     mock_kite.place_order.assert_called_once()
     assert mock_kite.order_margins.call_args.args[0][0]["transaction_type"] == "SELL"
     assert order_mgr.open_symbol is None
+
+
+@pytest.mark.parametrize(
+    "live, quote_live, broker_avg, saved_entry, expected",
+    [
+        (True, True, 246.5, 246.5, 245.0),    # real fill against a live quote
+        (True, True, 0, 245.0, None),         # fill unknown: falls back to LTP, not zero slippage
+        (True, False, 246.5, 246.5, None),    # modelled premium is not an expected price
+        (False, True, 246.5, 245.0, None),    # simulation
+    ],
+)
+def test_entry_expected_price_only_for_confirmed_fill(live, quote_live, broker_avg, saved_entry, expected):
+    mock_kite = MagicMock()
+    mock_kite.margins.return_value = {"available": {"live_balance": 100000.0}}
+    mock_kite.positions.return_value = {"net": []}
+    mock_kite.place_order.return_value = "BUY_1"
+    mock_kite.orders.return_value = [{"order_id": "BUY_1", "average_price": broker_avg}]
+    firestore = MagicMock()
+    order_mgr = OrderManager(
+        kite=mock_kite, signal_engine=SignalEngine(), notifier=MagicMock(),
+        live_order_placement=live, firestore_service=firestore,
+    )
+    order_mgr._strike_selector = MagicMock(last_ltp_live=quote_live, last_selected_expiry=None)
+    order_mgr._strike_selector.select.return_value = ("NIFTY26D0125900CE", 245.0)
+    order_mgr._strike_selector.get_instrument.return_value = None
+
+    with patch("src.order_manager.time.sleep"):
+        order_mgr.handle_ce_entry(25878.5, datetime(2026, 11, 25, 11, 0, tzinfo=IST), {})
+
+    saved = firestore.record_entry.call_args.kwargs
+    assert saved["entry_price"] == saved_entry
+    assert saved["entry_expected_price"] == expected
+
+
+@pytest.mark.parametrize(
+    "position, broker_avg, saved_exit, expected",
+    [
+        ({"quantity": 65, "last_price": 327.0}, 326.05, 326.05, 327.0),  # real fill
+        ({"quantity": 65, "last_price": 327.0}, 0, 325.0, None),         # fill unknown: LTP fallback
+        ({"quantity": 65}, 326.05, 326.05, None),                        # broker sent no price
+        ({"quantity": 0, "last_price": 327.0}, 326.05, 326.05, None),    # closed manually at broker
+    ],
+)
+def test_exit_expected_price_only_for_confirmed_fill(position, broker_avg, saved_exit, expected):
+    symbol = "NIFTY26D2225950PE"
+    mock_kite = MagicMock()
+    mock_kite.margins.return_value = {"available": {"live_balance": 100000.0}}
+    mock_kite.positions.return_value = {"net": [{"tradingsymbol": symbol, "product": "NRML", **position}]}
+    mock_kite.place_order.return_value = "SELL_1"
+    mock_kite.orders.return_value = [{
+        "order_id": "SELL_1", "tradingsymbol": symbol, "transaction_type": "SELL",
+        "status": "COMPLETE", "average_price": broker_avg,
+    }]
+    mock_kite.ltp.return_value = {f"NFO:{symbol}": {"last_price": 325.0}}
+    order_mgr, _ = _live_order_mgr_holding_pe(mock_kite)
+    order_mgr._firestore = firestore = MagicMock()
+
+    with patch("src.order_manager.time.sleep"):
+        order_mgr.handle_exit(reason="ST Flip Exit", candle_time=datetime(2026, 12, 16, 12, 0, tzinfo=IST))
+
+    saved = firestore.record_exit.call_args.kwargs
+    assert saved["exit_price"] == saved_exit
+    assert saved["exit_expected_price"] == expected

@@ -54,11 +54,11 @@ def run_backtest(
 ):
     cfg = get_settings()
     interval_str = f"{cfg.candle_interval_minutes}minute" if cfg.candle_interval_minutes != 3 else "3min"
-    data_file = os.path.join(os.path.dirname(__file__), "..", "data", f"nifty_{interval_str}_2026.csv")
+    data_file = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", f"nifty_{interval_str}_2026.csv")
 
     if not os.path.exists(data_file):
         # Fallback to alternate naming convention
-        alt_file = os.path.join(os.path.dirname(__file__), "..", "data", f"nifty_{cfg.candle_interval_minutes}min_2026.csv")
+        alt_file = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", f"nifty_{cfg.candle_interval_minutes}min_2026.csv")
         data_file = alt_file if os.path.exists(alt_file) else data_file
 
     if not os.path.exists(data_file):

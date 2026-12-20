@@ -218,8 +218,8 @@ def compute_metrics(df: pd.DataFrame, interval_mins: int) -> dict:
 
 
 def main():
-    p3 = os.path.join(os.path.dirname(__file__), "..", "data", "nifty_3min_2026.csv")
-    p5 = os.path.join(os.path.dirname(__file__), "..", "data", "nifty_5minute_2026.csv")
+    p3 = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", "nifty_3min_2026.csv")
+    p5 = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", "nifty_5minute_2026.csv")
 
     print("Running 3-minute backtest...")
     df3 = run_backtest_for_timeframe(p3, 3)

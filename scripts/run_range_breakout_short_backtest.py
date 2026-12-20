@@ -77,7 +77,7 @@ def run_short_backtest(
     iv: float = DEFAULT_IV,
 ) -> None:
     cfg = get_settings()
-    data_file = os.path.join(os.path.dirname(__file__), "..", "data", "nifty_10minute_2026.csv")
+    data_file = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", "nifty_10minute_2026.csv")
 
     if not os.path.exists(data_file):
         print(f"Data file not found at {data_file}. Run: python scripts/fetch_historical.py --interval 10minute")

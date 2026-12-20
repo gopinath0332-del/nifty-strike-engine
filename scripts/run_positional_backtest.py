@@ -231,7 +231,7 @@ def summarize(name: str, sim_df: pd.DataFrame, sz_metrics: dict) -> dict:
 
 def main():
     cfg = get_settings()
-    data_10yr_15m = os.path.join(os.path.dirname(__file__), "..", "data", "nifty_15minute_10yr.csv")
+    data_10yr_15m = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", "nifty_15minute_10yr.csv")
     print(f"Loading exchange-fetched 10-year 15-min data from {data_10yr_15m}...")
     df15 = load_15m_data(data_10yr_15m)
     print(f"15-min dataset: {df15['date'].min()} to {df15['date'].max()} ({len(df15)} candles)")

@@ -94,9 +94,13 @@ class FirestoreService:
         indicators: dict[str, Any],
         live_trade: bool,
         greeks: dict[str, Any] | None = None,
+        entry_expected_price: float | None = None,
     ) -> bool:
         """
         Record a newly opened trade in the 'nifty' collection.
+
+        entry_expected_price is the quote seen before the order; None when the fill
+        is not broker-confirmed, so slippage is never reported as a false zero.
         """
         if not self.is_connected or self._db is None:
             logger.debug("Firestore not connected. Skipping record_entry.")
@@ -116,6 +120,7 @@ class FirestoreService:
                 "lot_size": lot_size,
                 "entry_time": entry_iso,
                 "entry_price": entry_price,
+                "entry_expected_price": entry_expected_price,
                 "indicators_at_entry": {
                     "rsi": indicators.get("rsi"),
                     "bull_trend": indicators.get("bull_trend"),
@@ -134,6 +139,7 @@ class FirestoreService:
                 "live_trade": live_trade,
                 "exit_time": None,
                 "exit_price": None,
+                "exit_expected_price": None,
                 "exit_reason": None,
                 "pnl": None,
                 "created_at": now_iso,
@@ -156,9 +162,12 @@ class FirestoreService:
         pnl: float | None = None,
         gross_pnl: float | None = None,
         charges: dict[str, float] | None = None,
+        exit_expected_price: float | None = None,
     ) -> bool:
         """
         Update an open trade record with exit details, P&L, and fee structure.
+
+        exit_expected_price follows the same rule as entry_expected_price.
         """
         if not self.is_connected or self._db is None:
             logger.debug("Firestore not connected. Skipping record_exit.")
@@ -172,6 +181,7 @@ class FirestoreService:
                 "status": "CLOSED",
                 "exit_time": exit_iso,
                 "exit_price": exit_price,
+                "exit_expected_price": exit_expected_price,
                 "exit_reason": exit_reason,
                 "pnl": pnl,
                 "updated_at": now_iso,

@@ -2,7 +2,7 @@
 scripts/fetch_historical.py
 ===========================
 Fetches NIFTY 50 3-minute historical data in chunks (up to Zerodha's limit per request)
-from 2026-01-01 to current date and saves to data/nifty_3min_2026.csv.
+from 2026-01-01 to current date and saves to ../backtest-data/index-india/nifty_3min_2026.csv.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ logging.basicConfig(
 logger = logging.getLogger("fetch_historical")
 
 NIFTY_TOKEN = 256265  # NSE NIFTY 50 index token
-OUTPUT_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "nifty_3min_2026.csv")
+OUTPUT_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", "nifty_3min_2026.csv")
 
 
 def fetch_all_candles(
@@ -95,7 +95,7 @@ def fetch_all_candles(
     df["date_only"] = df["date"].dt.date
 
     if not out_file:
-        out_file = os.path.join(os.path.dirname(__file__), "..", "data", f"nifty_{interval}_2026.csv")
+        out_file = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", f"nifty_{interval}_2026.csv")
     os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
     df.to_csv(out_file, index=False)
     logger.info("Saved %d total candles to %s", len(df), out_file)

@@ -84,6 +84,7 @@ class StrikeSelector:
         self._cache_date: datetime.date | None = None
         self._last_selected_expiry: datetime.date | None = None
         self._last_rolled: bool = False
+        self._last_ltp_live: bool = False
 
     def set_kite(self, kite: KiteConnect) -> None:
         self._kite = kite
@@ -92,6 +93,11 @@ class StrikeSelector:
     def last_selected_expiry(self) -> datetime.date | None:
         """The expiry date chosen in the most recent target expiry evaluation."""
         return self._last_selected_expiry
+
+    @property
+    def last_ltp_live(self) -> bool:
+        """Whether the last selected premium was a Kite quote (False = modelled fallback)."""
+        return self._last_ltp_live
 
     @property
     def last_rolled(self) -> bool:
@@ -169,6 +175,7 @@ class StrikeSelector:
         roll_if_today: bool = True,
     ) -> tuple[datetime.date | None, dict[str, dict[str, Any]], dict[str, Any]]:
         """Fetch target expiry, candidate instrument map, and live Kite LTPs."""
+        self._last_ltp_live = False
         instruments = self.get_instruments()
         target_expiry = self.get_target_expiry(current_date=current_date, roll_if_today=roll_if_today)
 
@@ -245,6 +252,7 @@ class StrikeSelector:
                 "symbol=%s  strike=%.0f  LTP=%.2f  (diff=%.2f)",
                 spot, target_premium, best_symbol, best_strike, best_ltp, best_diff,
             )
+            self._last_ltp_live = True
             return best_symbol, best_ltp
 
         fallback_sym = select_strike_fallback(spot, option_type)
@@ -322,6 +330,7 @@ class StrikeSelector:
                 "symbol=%s  strike=%.0f  LTP=%.2f  delta=%+.3f  IV=%.1f%%",
                 spot, target_delta, best_symbol, best_strike, best_ltp, best_delta, best_iv,
             )
+            self._last_ltp_live = True
             return best_symbol, best_ltp
 
         return select_strike_by_delta_fallback(spot, option_type, target_delta=target_delta)

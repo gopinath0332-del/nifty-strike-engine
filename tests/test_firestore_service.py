@@ -40,6 +40,7 @@ def test_firestore_record_entry_and_exit_with_mock() -> None:
         entry_price=150.0,
         indicators={"rsi": 75.0, "r1": 23750.0},
         live_trade=False,
+        entry_expected_price=149.5,
     )
     assert res_entry is True
     mock_db.collection.assert_called_with("nifty")
@@ -49,6 +50,9 @@ def test_firestore_record_entry_and_exit_with_mock() -> None:
     assert saved_data["strategy_name"] == "NIFTY Options Buying Strategy v9"
     assert saved_data["status"] == "OPEN"
     assert saved_data["strike"] == 24000
+    assert saved_data["entry_price"] == 150.0
+    assert saved_data["entry_expected_price"] == 149.5
+    assert saved_data["exit_expected_price"] is None
 
     # Test exit with fee structure
     charges = {
@@ -68,12 +72,15 @@ def test_firestore_record_entry_and_exit_with_mock() -> None:
         pnl=1864.89,
         gross_pnl=1950.0,
         charges=charges,
+        exit_expected_price=181.0,
     )
     assert res_exit is True
     mock_db.collection().document().update.assert_called_once()
     update_data = mock_db.collection().document().update.call_args[0][0]
     assert update_data["status"] == "CLOSED"
     assert update_data["pnl"] == 1864.89
+    assert update_data["exit_price"] == 180.0
+    assert update_data["exit_expected_price"] == 181.0
     assert update_data["gross_pnl"] == 1950.0
     assert update_data["charges"] == {
         "brokerage": 40.0,

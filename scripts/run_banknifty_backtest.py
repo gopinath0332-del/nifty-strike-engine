@@ -64,7 +64,7 @@ def select_banknifty_strike_fallback(spot: float, option_type: str) -> str:
 def run_bn_backtest(interval_mins: int = 5, save_csv: bool = True):
     cfg = get_settings()
     interval_str = f"{interval_mins}minute" if interval_mins != 3 else "3min"
-    data_file = os.path.join(os.path.dirname(__file__), "..", "data", f"banknifty_{interval_str}_2026.csv")
+    data_file = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", f"banknifty_{interval_str}_2026.csv")
 
     if not os.path.exists(data_file):
         raise FileNotFoundError(f"Data file not found at {data_file}")

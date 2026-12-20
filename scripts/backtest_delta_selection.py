@@ -58,7 +58,7 @@ def time_to_expiry_years(dt: datetime, expiry_d: date) -> float:
 def extract_spot_trades(cfg: Any) -> pd.DataFrame:
     """Run SignalEngine on historical candles to get exact entry/exit spot events."""
     interval_str = f"{cfg.candle_interval_minutes}minute" if cfg.candle_interval_minutes != 3 else "3min"
-    data_file = os.path.join(os.path.dirname(__file__), "..", "data", f"nifty_{interval_str}_2026.csv")
+    data_file = os.path.join(os.path.dirname(__file__), "..", "..", "backtest-data", "index-india", f"nifty_{interval_str}_2026.csv")
     if not os.path.exists(data_file):
         raise FileNotFoundError(f"Data file not found: {data_file}")
 

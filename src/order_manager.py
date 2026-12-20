@@ -214,7 +214,7 @@ class OrderManager:
             target_delta=self._target_delta,
             now_dt=candle_time,
         )
-        self._buy(symbol, "CE", spot, candle_time, indicators, estimated_ltp=ltp)
+        self._buy(symbol, "CE", spot, candle_time, indicators, estimated_ltp=ltp, ltp_is_live=self._strike_selector.last_ltp_live)
 
     def handle_pe_entry(self, spot: float, candle_time: datetime, indicators: dict) -> None:
         """Buy a PE (put) option based on configured strike selection mode (DELTA or PREMIUM)."""
@@ -225,7 +225,7 @@ class OrderManager:
             target_delta=self._target_delta,
             now_dt=candle_time,
         )
-        self._buy(symbol, "PE", spot, candle_time, indicators, estimated_ltp=ltp)
+        self._buy(symbol, "PE", spot, candle_time, indicators, estimated_ltp=ltp, ltp_is_live=self._strike_selector.last_ltp_live)
 
     def handle_exit(
         self,
@@ -249,6 +249,7 @@ class OrderManager:
             exit_price = 0.0
 
         opt_exit_price: float | None = None
+        expected_price: float | None = None  # set only for a broker-confirmed fill
         exit_order_id: str | None = None
         exit_product = self._open_product or self._default_product
 
@@ -258,10 +259,12 @@ class OrderManager:
 
             # A SELL without a held long opens a naked short, so never sell unverified.
             broker_qty = 0
+            broker_ltp = None
             try:
                 for pos in self._kite.positions()["net"]:
                     if str(pos.get("tradingsymbol", "")) == symbol and int(pos.get("quantity", 0)) > 0:
                         broker_qty = int(pos["quantity"])
+                        broker_ltp = pos.get("last_price") or None  # 0 = no price
                         broker_prod = str(pos.get("product") or "").upper()
                         if broker_prod:
                             if broker_prod != exit_product:
@@ -293,6 +296,7 @@ class OrderManager:
                     fill = self._fetch_fill_price(order_id)
                     if fill is not None:
                         opt_exit_price = fill
+                        expected_price = broker_ltp
                 except Exception as exc:
                     self._exit_failed(symbol, str(exc))
                     return
@@ -361,6 +365,7 @@ class OrderManager:
                 pnl=pnl,
                 gross_pnl=gross_pnl,
                 charges=charges,
+                exit_expected_price=expected_price,
             )
 
         # Update persistent state
@@ -717,6 +722,7 @@ class OrderManager:
         candle_time: datetime,
         indicators: dict,
         estimated_ltp: float | None = None,
+        ltp_is_live: bool = False,
     ) -> None:
         logger.info(
             "Placing %s buy | symbol=%s qty=%d live=%s",
@@ -743,6 +749,7 @@ class OrderManager:
             self._qty = self._base_qty
 
         fill_price: float | None = None
+        expected_price: float | None = None  # set only for a broker-confirmed fill
 
         if self._live:
             try:
@@ -758,6 +765,8 @@ class OrderManager:
                 logger.info("LIVE buy order placed: order_id=%s", order_id)
                 # Fetch average fill price (best-effort, fall back to estimated LTP)
                 fill_price = self._fetch_fill_price(order_id)
+                if fill_price is not None and ltp_is_live:
+                    expected_price = estimated_ltp
                 if fill_price is None and estimated_ltp and estimated_ltp > 0:
                     fill_price = estimated_ltp
             except Exception as exc:
@@ -856,6 +865,7 @@ class OrderManager:
                 indicators=indicators,
                 live_trade=self._live,
                 greeks=greeks_dict,
+                entry_expected_price=expected_price,
             )
 
         iv_val = greeks.iv if greeks else None

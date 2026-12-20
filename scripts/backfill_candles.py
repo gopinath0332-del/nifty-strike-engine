@@ -8,7 +8,7 @@ Usage
 -----
     python scripts/backfill_candles.py --date 2025-01-15
     python scripts/backfill_candles.py --from 2025-01-01 --to 2025-01-31
-    python scripts/backfill_candles.py --date 2025-01-15 --out data/candles.csv
+    python scripts/backfill_candles.py --date 2025-01-15 --out ../backtest-data/index-india/candles.csv
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--to",  dest="date_to",   help="End date (YYYY-MM-DD), used with --from")
     parser.add_argument(
         "--out",
-        default="data/nifty_3min.csv",
-        help="Output CSV path (default: data/nifty_3min.csv)",
+        default="../backtest-data/index-india/nifty_3min.csv",
+        help="Output CSV path (default: ../backtest-data/index-india/nifty_3min.csv)",
     )
     return parser.parse_args()
 

@@ -62,9 +62,11 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
 
 ## 5. Backtesting & Historical Data Commands
 
+Price data for backtests lives in the shared `../backtest-data/index-india/` folder (see its README). Backtest results, trade ledgers and state stay in `data/`.
+
 - **Fetch Historical Candles:**
   ```powershell
-  python scripts/fetch_historical.py --interval 5minute --start-date 2021-11-15 --end-date 2026-11-29 --out-file data/nifty_5minute_5yr.csv
+  python scripts/fetch_historical.py --interval 5minute --start-date 2021-11-15 --end-date 2026-11-29 --out-file ../backtest-data/index-india/nifty_5minute_5yr.csv
   ```
 - **Run Main V9 Backtest** (respects `sizing.mode` in `config/settings.yml`):
   ```powershell
@@ -72,10 +74,14 @@ Instructions for AI coding agents working in `d:\Workspace\nifty-strike-engine`.
   python scripts/run_backtest.py
 
   # Single leg (CE or PE) on 5-year dataset
-  python scripts/run_backtest.py --leg CE --data-file data/nifty_5minute_5yr.csv --start-date 2021-11-29 --tag 5yr
+  python scripts/run_backtest.py --leg CE --data-file ../backtest-data/index-india/nifty_5minute_5yr.csv --start-date 2021-11-29 --tag 5yr
   ```
   Use `--compounding` to override `sizing.mode: FIXED` for dynamic lot-sizing experiments.
 - **Other Research Scripts:**
   - `scripts/backtest_delta_selection.py` — Delta strike-selection comparison
   - `scripts/run_range_breakout_backtest.py` — 10-min range breakout (long)
   - `scripts/run_range_breakout_short_backtest.py` — 10-min range breakout (short)
+
+## Shared backtest data (mandatory)
+
+Market data for backtests is shared by all projects in `../backtest-data/`, next to this repo. Read `../backtest-data/README.md` before downloading or looking for price history. Save new downloads there with meaningful folder names and add a README row. Keep results, state and keys in this project, and never point a live bot at that folder.
