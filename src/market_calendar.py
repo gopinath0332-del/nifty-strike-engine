@@ -7,6 +7,7 @@ Provides:
   - Official National Stock Exchange (NSE) trading holiday schedules.
   - Dynamic synchronization with live NSE API (https://www.nseindia.com/api/holiday-master?type=trading)
     to automatically catch intermittent and newly announced exchange holidays.
+  - Zerodha's holiday page as a live backup when the NSE API fails.
   - Robust offline fallback (local disk cache + built-in holiday calendar).
   - Custom holiday overrides via config/settings.yml.
   - Weekend detection, next trading session calculation, and market hours checks.
@@ -14,9 +15,11 @@ Provides:
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
+import re
 import time as _time
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -33,6 +36,7 @@ import requests
 logger = logging.getLogger(__name__)
 
 NSE_HOLIDAYS_API_URL = "https://www.nseindia.com/api/holiday-master?type=trading"
+ZERODHA_HOLIDAYS_URL = "https://zerodha.com/marketintel/holiday-calendar/"
 NSE_CACHE_FILE = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "data", "nse_holidays_cache.json")
 )
@@ -101,14 +105,21 @@ NSE_OFFICIAL_HOLIDAYS: dict[str, str] = {
     "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev (Guru Nanak Jayanti)",
     "2026-12-25": "Christmas",
 
-    # 2027 (Gazetted / standard calendar)
+    # 2027 (weekday closures tagged NSE on https://zerodha.com/marketintel/holiday-calendar/)
+    # Settlement-only days (19 Feb, 1 Apr, 7 Apr) are left out on purpose: NSE trades on them.
     "2027-01-26": "Republic Day",
+    "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)",
     "2027-03-22": "Holi",
     "2027-03-26": "Good Friday",
     "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+    "2027-04-15": "Shri Ram Navami",
+    "2027-04-19": "Shri Mahavir Jayanti",
     "2027-05-01": "Maharashtra Day",
+    "2027-05-17": "Bakri Id",
+    "2027-06-16": "Muharram",
     "2027-08-15": "Independence Day",
     "2027-10-02": "Mahatma Gandhi Jayanti",
+    "2027-10-29": "Diwali Laxmi Pujan (Muhurat Trading Day)",
     "2027-11-14": "Prakash Gurpurb Sri Guru Nanak Dev (Guru Nanak Jayanti)",
     "2027-12-25": "Christmas",
 }
@@ -155,13 +166,33 @@ def _parse_custom_holidays(custom_holidays: Any) -> dict[str, str]:
 # Live NSE API Synchronization & Local Caching
 # ==============================================================================
 
+def _fetch_zerodha_holidays(headers: dict[str, str]) -> dict[str, str]:
+    """
+    Returns upcoming holidays from Zerodha's page, only rows tagged NSE.
+    The page's RSS feed is not used: it mixes in settlement-only days when NSE trades.
+    """
+    resp = requests.get(ZERODHA_HOLIDAYS_URL, headers=headers, timeout=6.0)
+    resp.raise_for_status()
+    out: dict[str, str] = {}
+    for row in re.findall(r"<tr.*?</tr>", resp.text, re.S):
+        raw_date = re.search(r"\b\d{2} [A-Z][a-z]{2} \d{4}\b", row)
+        cells = re.findall(r"<td.*?>(.*?)</td>", row, re.S)
+        if 'class="exchange nse"' in row and raw_date and len(cells) > 2:
+            iso_date = datetime.strptime(raw_date.group(), "%d %b %Y").strftime("%Y-%m-%d")
+            out[iso_date] = html.unescape(cells[2]).strip()
+    if not out:
+        raise ValueError("no NSE holiday rows found, page layout may have changed")
+    return out
+
+
 def sync_nse_holidays(
     cache_path: str = NSE_CACHE_FILE,
     max_age_hours: float = 24.0,
     force: bool = False,
 ) -> dict[str, str]:
     """
-    Synchronizes trading holidays directly with the official NSE API.
+    Synchronizes trading holidays directly with the official NSE API,
+    or with Zerodha's holiday page if the NSE API fails.
     Caches results locally to avoid unnecessary API requests.
 
     Parameters
@@ -211,47 +242,56 @@ def sync_nse_holidays(
         "Accept-Language": "en-US,en;q=0.9",
     }
 
+    synced: dict[str, str] = {}
+    source = "NSE live API"
     try:
         logger.info("Syncing trading holidays directly from official NSE API...")
         resp = requests.get(NSE_HOLIDAYS_API_URL, headers=headers, timeout=6.0)
-        if resp.status_code == 200:
-            data = resp.json()
-            synced: dict[str, str] = {}
-            # Inspect both F&O and Capital Market (Equities) segments
-            for segment in ("FO", "CM"):
-                for item in data.get(segment, []):
-                    raw_date = item.get("tradingDate")
-                    desc = item.get("description", "NSE Trading Holiday").strip()
-                    if raw_date:
-                        try:
-                            iso_date = datetime.strptime(raw_date.strip(), "%d-%b-%Y").strftime("%Y-%m-%d")
-                            synced[iso_date] = desc
-                        except Exception:
-                            pass
-
-            if synced:
-                # Save to disk cache
-                try:
-                    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-                    payload = {
-                        "last_synced": datetime.now(tz=IST).isoformat(),
-                        "holidays": synced,
-                    }
-                    with open(cache_path, "w", encoding="utf-8") as f:
-                        json.dump(payload, f, indent=2)
-                except Exception as save_err:
-                    logger.debug("Failed to write holiday cache to %s: %s", cache_path, save_err)
-
-                _MEM_CACHE = synced
-                _LAST_MEM_SYNC = now_epoch
-                logger.info("Successfully synced %d holidays from NSE live API.", len(synced))
-                return synced
-
+        resp.raise_for_status()
+        data = resp.json()
+        # Inspect both F&O and Capital Market (Equities) segments
+        for segment in ("FO", "CM"):
+            for item in data.get(segment, []):
+                raw_date = item.get("tradingDate")
+                desc = item.get("description", "NSE Trading Holiday").strip()
+                if raw_date:
+                    try:
+                        iso_date = datetime.strptime(raw_date.strip(), "%d-%b-%Y").strftime("%Y-%m-%d")
+                        synced[iso_date] = desc
+                    except Exception:
+                        pass
+        if not synced:
+            raise ValueError("no holidays in response")
     except Exception as exc:
-        logger.warning(
-            "Could not reach live NSE holiday API (%s). Falling back to cached / built-in schedule.",
-            exc,
-        )
+        logger.warning("NSE holiday API failed (%s). Trying Zerodha's holiday page.", exc)
+        source = "Zerodha holiday page"
+        try:
+            # The page lists only upcoming holidays, so keep the dates already cached.
+            synced = {**(cache_data.get("holidays") or {}), **_fetch_zerodha_holidays(headers)}
+        except Exception as backup_exc:
+            synced = {}
+            logger.warning(
+                "Zerodha holiday page failed too (%s). Falling back to cached / built-in schedule.",
+                backup_exc,
+            )
+
+    if synced:
+        # Save to disk cache
+        try:
+            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+            payload = {
+                "last_synced": datetime.now(tz=IST).isoformat(),
+                "holidays": synced,
+            }
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+        except Exception as save_err:
+            logger.debug("Failed to write holiday cache to %s: %s", cache_path, save_err)
+
+        _MEM_CACHE = synced
+        _LAST_MEM_SYNC = now_epoch
+        logger.info("Successfully synced %d holidays from %s.", len(synced), source)
+        return synced
 
     # Fallback 1: Disk cache (even if older than max_age_hours)
     if "holidays" in cache_data and isinstance(cache_data["holidays"], dict):
@@ -271,7 +311,7 @@ def get_all_holidays(
     """
     Returns the unified dictionary of all market holidays:
       1. Baseline: Built-in NSE_OFFICIAL_HOLIDAYS (offline resilience).
-      2. Live Sync: Synced from official NSE API or local disk cache.
+      2. Live Sync: Synced from official NSE API, Zerodha's page as backup, or local disk cache.
       3. Custom: User overrides from config/settings.yml (highest precedence).
     """
     # 1. Baseline

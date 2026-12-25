@@ -450,7 +450,7 @@ def test_heartbeat_watchdog_holiday_recheck_stops_session(monkeypatch):
 
     monkeypatch.setattr("src.session_manager.sync_nse_holidays", MagicMock(return_value={}))
     # First call (is_trading_day at 15:30 check) False/True doesn't matter since time < 15:30;
-    # is_market_hours -> True; is_market_holiday(..., auto_sync=False) -> True
+    # is_market_hours -> True; is_market_holiday -> True
     monkeypatch.setattr("src.session_manager.is_market_holiday", lambda *a, **kw: True)
     monkeypatch.setattr("src.session_manager.get_holiday_name", lambda *a, **kw: "Special Exchange Holiday")
     sm.stop = MagicMock(side_effect=lambda: setattr(sm, "_running", False))
@@ -458,6 +458,45 @@ def test_heartbeat_watchdog_holiday_recheck_stops_session(monkeypatch):
     sm._session_watchdog()
 
     mock_notifier.market_holiday.assert_called_once()
+    sm.stop.assert_called_once()
+
+
+def test_heartbeat_watchdog_uses_freshly_synced_holiday(monkeypatch):
+    """A holiday that appears only in the watchdog's own re-sync stops the session with an alert."""
+    import time as _t
+    import src.market_calendar as mc
+
+    _mock_premarket_datetime(monkeypatch, datetime(2026, 11, 26, 10, 0, 0, tzinfo=IST))
+    monkeypatch.setattr(mc, "_MEM_CACHE", {})
+    monkeypatch.setattr(mc, "_LAST_MEM_SYNC", _t.time())
+
+    def fake_sync(force=False):
+        mc._MEM_CACHE = {"2026-11-26": "Surprise Closure"}
+
+    monkeypatch.setattr("src.session_manager.sync_nse_holidays", fake_sync)
+
+    mock_notifier = MagicMock()
+    mock_state = MagicMock()
+    mock_state.reconcile.return_value = {"status": "CLEAN"}
+    sm = SessionManager(
+        settings=_mock_settings(),
+        kite_client=MagicMock(),
+        notifier=mock_notifier,
+        state_manager=mock_state,
+    )
+    sm._running = True
+    sm._ticker = MagicMock()
+    sm._last_tick_time = _t.time() - 400.0
+    sm._last_reconnect_attempt = 0.0
+    sm._consecutive_stale_reconnects = 2
+    sm._recover_stale_websocket = MagicMock()
+    sm.stop = MagicMock(side_effect=lambda: setattr(sm, "_running", False))
+
+    sm._session_watchdog()
+
+    mock_notifier.market_holiday.assert_called_once()
+    assert mock_notifier.market_holiday.call_args[1]["holiday_name"] == "Surprise Closure"
+    sm._recover_stale_websocket.assert_not_called()
     sm.stop.assert_called_once()
 
 

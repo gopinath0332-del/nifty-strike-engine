@@ -33,6 +33,7 @@ Based on a comprehensive review of the entire codebase ([`src/`](file:///d:/Work
 - **Status**: Implemented via [`src/market_calendar.py`](file:///d:/Workspace/nifty-strike-engine/src/market_calendar.py).
 - **Features**:
   - Official NSE trading holiday calendars for 2024, 2025, 2026, and 2027 built-in.
+  - Syncs live from the NSE API; if that fails, uses rows marked NSE on [Zerodha's holiday page](https://zerodha.com/marketintel/holiday-calendar/), then the local cache.
   - Supports custom holiday overrides via `timing.custom_holidays` in `config/settings.yml`.
   - Dispatches rich Discord alert (`🏖️ Nifty Strike Engine — Market Holiday Alert`) with holiday name, date, and next session details.
   - Puts engine into low-power standby mode, bypassing tick WebSocket connection and trade signals.

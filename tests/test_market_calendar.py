@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.market_calendar import (
+    get_all_holidays,
     get_holiday_name,
     get_next_trading_day,
     is_market_holiday,
@@ -58,6 +59,19 @@ def test_is_market_holiday():
     normal_day = date(2026, 11, 9)
     assert is_market_holiday(normal_day) is False
     assert get_holiday_name(normal_day) is None
+
+
+def test_builtin_2027_weekday_closures():
+    """Built-in 2027 list has every weekday closure and no settlement-only days."""
+    builtin = {
+        d for d in get_all_holidays(auto_sync=False)
+        if d.startswith("2027") and date.fromisoformat(d).weekday() < 5
+    }
+    # Settlement-only days 2027-02-19, 2027-04-01 and 2027-04-07 must stay tradable.
+    assert builtin == {
+        "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15",
+        "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29",
+    }
 
 
 def test_custom_holidays_override():
@@ -237,3 +251,46 @@ def test_sync_nse_holidays_network_failure_falls_back_to_cache(tmp_path, monkeyp
     assert "2026-05-20" in synced
     assert synced["2026-05-20"] == "General Election"
 
+
+ZERODHA_PAGE = """
+<table><tr><th>Date</th><th>Day</th><th>Holiday</th><th>Exchanges</th></tr>
+<tr><td class="holiday-date"> 10 Mar 2027 <div><span>Wednesday</span></div></td><td>Wednesday</td>
+<td> Eid-Ul-Fitr (Ramzan Eid) </td><td><span class="exchange nse">nse</span></td></tr></table>
+<table><tr style=""><td>Thursday</td><td> 01 Apr 2027 </td><td>Annual Bank closing</td>
+<td><span class="tag settlement">settlement</span><div class="exchanges"></div></td></tr>
+<tr><td>Friday</td><td>02 Apr 2027</td><td>MCX only</td><td><span class="exchange mcx">mcx</span></td></tr></table>
+"""
+
+
+@pytest.mark.parametrize("nse_works", [True, False])
+def test_sync_uses_zerodha_page_only_when_nse_fails(tmp_path, monkeypatch, nse_works):
+    import json
+    import src.market_calendar as mc
+
+    cache_file = tmp_path / "test_cache.json"
+    cache_file.write_text(json.dumps({"holidays": {"2026-05-20": "General Election"}}), encoding="utf-8")
+    urls = []
+
+    def fake_get(url, **kwargs):
+        urls.append(url)
+        if url == mc.ZERODHA_HOLIDAYS_URL:
+            return MagicMock(text=ZERODHA_PAGE)
+        if not nse_works:
+            raise ConnectionError("NSE down")
+        resp = MagicMock()
+        resp.json.return_value = {"FO": [{"tradingDate": "26-Jan-2027", "description": "Republic Day"}]}
+        return resp
+
+    monkeypatch.setattr("src.market_calendar.requests.get", fake_get)
+    monkeypatch.setattr(mc, "_MEM_CACHE", None)
+    monkeypatch.setattr(mc, "_LAST_MEM_SYNC", 0.0)
+
+    synced = mc.sync_nse_holidays(cache_path=str(cache_file), force=True)
+
+    if nse_works:
+        assert synced == {"2027-01-26": "Republic Day"}
+        assert urls == [mc.NSE_HOLIDAYS_API_URL]
+    else:
+        # Settlement-only and MCX-only rows are ignored; cached dates are kept.
+        assert synced == {"2026-05-20": "General Election", "2027-03-10": "Eid-Ul-Fitr (Ramzan Eid)"}
+        assert json.loads(cache_file.read_text(encoding="utf-8"))["holidays"] == synced

@@ -640,8 +640,8 @@ class SessionManager:
                                 if self._consecutive_stale_reconnects >= 3:
                                     try:
                                         sync_nse_holidays(force=True)
-                                        if is_market_holiday(now_ist, self._custom_holidays, auto_sync=False):
-                                            holiday_name = get_holiday_name(now_ist, self._custom_holidays, auto_sync=False) or "NSE Trading Holiday"
+                                        if is_market_holiday(now_ist, self._custom_holidays):
+                                            holiday_name = get_holiday_name(now_ist, self._custom_holidays) or "NSE Trading Holiday"
                                             logger.info(
                                                 "🏖️ [HEARTBEAT WATCHDOG] Unannounced holiday detected after %d stale checks: %s. Stopping session.",
                                                 self._consecutive_stale_reconnects,
